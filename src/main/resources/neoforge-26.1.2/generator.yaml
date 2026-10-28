@@ -2,6 +2,7 @@ import_formatter:
   duplicates_whitelist:
     - java.util
     - net.minecraft
+    - com.mojang
   priority_imports:
     Nullable: javax.annotation
     Codec: com.mojang.serialization
@@ -19,3 +20,4 @@ import_formatter:
     AttributeModifier: net.minecraft.world.entity.ai.attributes
     Consumer: java.util.function
     Capabilities: net.neoforged.neoforge.capabilities
+    MeshData: com.mojang.blaze3d.vertex
