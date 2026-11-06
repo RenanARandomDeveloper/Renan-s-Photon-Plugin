@@ -2,7 +2,6 @@ import_formatter:
   duplicates_whitelist:
     - java.util
     - net.minecraft
-    - com.mojang
   priority_imports:
     Nullable: javax.annotation
     Codec: com.mojang.serialization
