@@ -1,84 +1,72 @@
 package net.renan.photonplugin.fixers;
 
-import net.renan.photonplugin.log.Log;
+import net.renan.photonplugin.io.PhotonLog;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.regex.Pattern;
 
-public class ForgeMixinsExtra {
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 
-    private static final String MIXIN_EXTRAS_LINE = "    compileOnly(annotationProcessor(\"io.github.llamalad7:mixinextras-common:0.5.0\"))";
-    private static final String TO_REMOVE = "mixinextras-neoforge";
+public final class ForgeMixinsExtra {
 
-    public static void execute(String projectPath) {
-        if (projectPath == null) {
-            Log.error("Project path cannot be null.");
-            return;
-        }
+    private static final String COMMON_ID = "mixinextras-common";
+    private static final String NEOFORGE_ID = "mixinextras-neoforge";
+    private static final String COMMON_VERSION = "0.5.0";
+    private static final String CODE_BEFORE = "\\h*\\w(?:(?!//)[^\\r\\n])*";
 
-        File buildGradle = new File(projectPath, "build.gradle");
-        Path buildGradlePath = buildGradle.toPath();
+    private static final Pattern NEOFORGE_STATEMENT = Pattern.compile(
+            "(?m)^(?<![(,]\\r?\\n)" + CODE_BEFORE + NEOFORGE_ID + "[^\\r\\n]*[)\"']\\h*(?://[^\\r\\n]*)?(?:\\r?\\n|\\z)");
+    private static final Pattern NEOFORGE_DECLARED = declaration(NEOFORGE_ID);
+    private static final Pattern COMMON_DECLARED = declaration(COMMON_ID);
+    private static final Pattern DEPENDENCIES = Pattern.compile("(?m)^dependencies\\s*\\{\\h*(?://[^\\r\\n]*)?(\\r?\\n)");
 
-        if (!buildGradle.exists()) {
-            Log.warn("build.gradle not found in '%s'. Skipping ForgeMixinsExtra fix.", projectPath);
-            return;
-        }
+    private static final String INSERT =
+            "$0    compileOnly(annotationProcessor(\"io.github.llamalad7:" + COMMON_ID + ":" + COMMON_VERSION + "\"))$1";
 
-        Log.info("Starting Mixins configuration fix for: %s", buildGradle.getAbsolutePath());
+    private ForgeMixinsExtra() {
+    }
 
+    public static void execute(Path projectDir) {
+        var gradle = projectDir.resolve("build.gradle");
         try {
-            List<String> lines = new ArrayList<>(Files.readAllLines(buildGradlePath, StandardCharsets.UTF_8));
-
-            int initialSize = lines.size();
-            lines.removeIf(line -> line.contains(TO_REMOVE));
-            int linesRemoved = initialSize - lines.size();
-
-            if (linesRemoved > 0) {
-                Log.info("Removed %d outdated line(s) containing '%s'.", linesRemoved, TO_REMOVE);
+            var before = Files.readString(gradle);
+            var after = fix(before);
+            if (!after.equals(before)) {
+                writeAtomically(gradle, after);
+                PhotonLog.info("MixinExtras fix applied to %s", gradle);
             }
-
-            boolean dependencyExists = false;
-            int dependenciesBlockIndex = -1;
-
-            for (int i = 0; i < lines.size(); i++) {
-                String line = lines.get(i);
-
-                if (line.contains("mixinextras-common")) {
-                    dependencyExists = true;
-                }
-
-                if (line.trim().startsWith("dependencies") && line.contains("{")) {
-                    if (dependenciesBlockIndex == -1) {
-                        dependenciesBlockIndex = i;
-                    }
-                }
+            if (!COMMON_DECLARED.matcher(after).find()) {
+                PhotonLog.warn("MixinExtras: no top-level 'dependencies {' block in %s. Add %s manually.", gradle, COMMON_ID);
             }
-
-            boolean dependencyAdded = false;
-            if (dependencyExists) {
-                Log.info("'mixinextras-common' already specified in build.gradle. Injection skipped.");
-            } else if (dependenciesBlockIndex != -1) {
-                lines.add(dependenciesBlockIndex + 1, MIXIN_EXTRAS_LINE);
-                dependencyAdded = true;
-                Log.info("Successfully injected MixinExtras dependency into the dependencies block.");
-            } else {
-                Log.warn("Could not locate a valid 'dependencies {' block. MixinExtras dependency was NOT added.");
+            if (NEOFORGE_DECLARED.matcher(after).find()) {
+                PhotonLog.warn("MixinExtras: %s is still declared in %s (multi-line or with a trailing closure). Remove it manually.",
+                        NEOFORGE_ID, gradle);
             }
-
-            if (linesRemoved > 0 || dependencyAdded) {
-                Files.write(buildGradlePath, lines, StandardCharsets.UTF_8);
-                Log.info("build.gradle has been successfully updated and saved.");
-            } else {
-                Log.info("No modifications were required for build.gradle.");
-            }
-
+        } catch (NoSuchFileException e) {
+            PhotonLog.warn("build.gradle not found in '%s'. Skipping ForgeMixinsExtra fix.", projectDir);
         } catch (IOException e) {
-            Log.error(String.format("Failed to process or write build.gradle at %s", buildGradle.getAbsolutePath()), e);
+            PhotonLog.error("Failed to process build.gradle at " + gradle, e);
+        }
+    }
+
+    static String fix(String gradle) {
+        var text = NEOFORGE_STATEMENT.matcher(gradle).replaceAll("");
+        return COMMON_DECLARED.matcher(text).find() ? text : DEPENDENCIES.matcher(text).replaceFirst(INSERT);
+    }
+
+    private static Pattern declaration(String id) {
+        return Pattern.compile("(?m)^" + CODE_BEFORE + id);
+    }
+
+    private static void writeAtomically(Path target, String content) throws IOException {
+        var tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        try {
+            Files.move(Files.writeString(tmp, content), target, ATOMIC_MOVE);
+        } finally {
+            tmp.toFile().delete();
         }
     }
 }

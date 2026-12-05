@@ -1,6 +1,6 @@
 name: Forge for @minecraft (@buildfileversion)
 status: deprecated
-buildfileversion: 47.4.26
+buildfileversion: 47.4.28
 subversion: 4 # used to force project base regeneration
 
 import:
@@ -106,6 +106,85 @@ base_templates:
     condition_any:
       - "${w.getGElementsOfType('itemextension')?filter(e -> e.hasDispenseBehavior)?size != 0}"
       - "${w.hasElementsOfType('specialentity')}"
+  - template: CheckFXBlock.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/CheckFXBlock.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: CheckFXEntity.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/CheckFXEntity.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ClientEffectScheduler.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ClientEffectScheduler.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyBlockEffectPacket.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyBlockEffectPacket.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyEntityEffectPacket.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyEntityEffectPacket.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyFXBlockClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyFXBlockClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyFXBlockServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyFXBlockServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyFXEntityClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyFXEntityClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ModifyFXEntityServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ModifyFXEntityServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: PhotonPluginNetworking.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/PhotonPluginNetworking.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: RemoveFXBlockClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/RemoveFXBlockClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: RemoveFXBlockServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/RemoveFXBlockServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: RemoveFXEntityClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/RemoveFXEntityClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: RemoveFXEntityServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/RemoveFXEntityServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: ServerEffectScheduler.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/ServerEffectScheduler.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: SummonFXBlockClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/SummonFXBlockClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: SummonFXBlockServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/SummonFXBlockServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: SummonFXEntityClient.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/SummonFXEntityClient.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: SummonFXEntityServer.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/SummonFXEntityServer.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: PhotonFx.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/PhotonFx.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
 
 sources_setup_tasks:
   - task: copy_models

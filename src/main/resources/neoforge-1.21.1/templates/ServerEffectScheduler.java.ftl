@@ -1,61 +1,46 @@
 package ${package}.photon_plugin;
 
-import com.mojang.logging.LogUtils;
-import it.unimi.dsi.fastutil.ints.IntObjectImmutablePair;
-import it.unimi.dsi.fastutil.ints.IntObjectPair;
-import net.minecraft.server.TickTask;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelAccessor;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import org.slf4j.Logger;
+import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.Comparator;
-import java.util.PriorityQueue;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicLong;
-
+@EventBusSubscriber(modid = "${modid}")
 public final class ServerEffectScheduler {
 
-    private static final Logger LOGGER = LogUtils.getLogger();
-
-    private static final Queue<IntObjectPair<Runnable>> workToBeScheduled = new ConcurrentLinkedQueue<>();
-    private static final PriorityQueue<TickTask> workQueue = new PriorityQueue<>(Comparator.comparingInt(TickTask::getTick));
-    private static final AtomicLong currentTick = new AtomicLong(0);
-
-    static {
-        NeoForge.EVENT_BUS.register(ServerEffectScheduler.class);
-    }
+    private static final PhotonFx.Scheduler SCHEDULER = new PhotonFx.Scheduler();
 
     private ServerEffectScheduler() {
     }
 
     public static void queueServerWork(int delayTicks, Runnable action) {
-        if (action != null) {
-            workToBeScheduled.add(new IntObjectImmutablePair<>(Math.max(0, delayTicks), action));
+        SCHEDULER.schedule(delayTicks, action);
+    }
+
+    public static void broadcast(int delayTicks, CustomPacketPayload payload) {
+        queueServerWork(delayTicks, () -> PacketDistributor.sendToAllPlayers(payload));
+    }
+
+    public static void broadcast(int delayTicks, LevelAccessor level, ChunkPos chunk, CustomPacketPayload payload) {
+        if (PhotonFx.serverLevel(level) instanceof ServerLevel serverLevel) {
+            queueServerWork(delayTicks, () -> PacketDistributor.sendToPlayersTrackingChunk(serverLevel, chunk, payload));
+        } else {
+            broadcast(delayTicks, payload);
         }
     }
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        executeScheduledWork();
+        SCHEDULER.tick();
     }
 
-    private static void executeScheduledWork() {
-        long tick = currentTick.incrementAndGet();
-
-        IntObjectPair<Runnable> work;
-        while ((work = workToBeScheduled.poll()) != null) {
-            workQueue.add(new TickTask((int) (tick + work.leftInt()), work.right()));
-        }
-
-        while (!workQueue.isEmpty() && tick >= workQueue.peek().getTick()) {
-            TickTask task = workQueue.poll();
-            try {
-                task.run();
-            } catch (Exception e) {
-                LOGGER.error("[ServerEffectScheduler] Critical error while executing scheduled server work: {}", e.getMessage(), e);
-            }
-        }
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        SCHEDULER.clear();
     }
 }

@@ -1,63 +1,63 @@
 package ${package}.photon_plugin;
 
-import com.mojang.logging.LogUtils;
-import it.unimi.dsi.fastutil.ints.IntObjectImmutablePair;
-import it.unimi.dsi.fastutil.ints.IntObjectPair;
-import net.minecraft.server.TickTask;
+import com.lowdragmc.lowdraglib.networking.IPacket;
+import com.lowdragmc.photon.PhotonNetworking;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.common.MinecraftForge;
-import org.slf4j.Logger;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.network.PacketDistributor;
 
-import java.util.Comparator;
-import java.util.PriorityQueue;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
+@Mod.EventBusSubscriber(modid = "${modid}")
 public final class ServerEffectScheduler {
 
-    private static final Logger LOGGER = LogUtils.getLogger();
-
-    private static final Queue<IntObjectPair<Runnable>> workToBeScheduled = new ConcurrentLinkedQueue<>();
-    private static final PriorityQueue<TickTask> workQueue = new PriorityQueue<>(Comparator.comparingInt(TickTask::getTick));
-    private static final AtomicLong currentTick = new AtomicLong(0);
-
-    static {
-        MinecraftForge.EVENT_BUS.register(ServerEffectScheduler.class);
-    }
+    private static final PhotonFx.Scheduler SCHEDULER = new PhotonFx.Scheduler();
 
     private ServerEffectScheduler() {
     }
 
     public static void queueServerWork(int delayTicks, Runnable action) {
-        if (action != null) {
-            workToBeScheduled.add(new IntObjectImmutablePair<>(Math.max(0, delayTicks), action));
-        }
+        SCHEDULER.schedule(delayTicks, action);
+    }
+
+    public static void broadcast(int delayTicks, IPacket packet) {
+        queueServerWork(delayTicks, () -> PhotonNetworking.NETWORK.sendToAll(packet));
+    }
+
+    public static void broadcast(int delayTicks, LevelAccessor level, ChunkPos chunk, IPacket packet) {
+        tracking(delayTicks, level, chunk, () -> PhotonNetworking.NETWORK.sendToAll(packet),
+                loaded -> PhotonNetworking.NETWORK.sendToTrackingChunk(packet, loaded));
+    }
+
+    public static void broadcast(int delayTicks, PhotonPluginNetworking.PluginPacket packet) {
+        queueServerWork(delayTicks, () -> PhotonPluginNetworking.CHANNEL.send(PacketDistributor.ALL.noArg(), packet));
+    }
+
+    public static void broadcast(int delayTicks, LevelAccessor level, ChunkPos chunk, PhotonPluginNetworking.PluginPacket packet) {
+        tracking(delayTicks, level, chunk, () -> PhotonPluginNetworking.CHANNEL.send(PacketDistributor.ALL.noArg(), packet),
+                loaded -> PhotonPluginNetworking.CHANNEL.send(PacketDistributor.TRACKING_CHUNK.with(() -> loaded), packet));
+    }
+
+    private static void tracking(int delayTicks, LevelAccessor level, ChunkPos chunk, Runnable toAll, Consumer<LevelChunk> toTracking) {
+        var serverLevel = PhotonFx.serverLevel(level);
+        queueServerWork(delayTicks, serverLevel == null ? toAll : () -> {
+            var loaded = serverLevel.getChunkSource().getChunkNow(chunk.x, chunk.z);
+            if (loaded != null) toTracking.accept(loaded);
+        });
     }
 
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) {
-            executeScheduledWork();
-        }
+        if (event.phase == TickEvent.Phase.END) SCHEDULER.tick();
     }
 
-    private static void executeScheduledWork() {
-        long tick = currentTick.incrementAndGet();
-
-        IntObjectPair<Runnable> work;
-        while ((work = workToBeScheduled.poll()) != null) {
-            workQueue.add(new TickTask((int) (tick + work.leftInt()), work.right()));
-        }
-
-        while (!workQueue.isEmpty() && tick >= workQueue.peek().getTick()) {
-            TickTask task = workQueue.poll();
-            try {
-                task.run();
-            } catch (Exception e) {
-                LOGGER.error("[ServerEffectScheduler] Critical error while executing scheduled server work: {}", e.getMessage(), e);
-            }
-        }
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        SCHEDULER.clear();
     }
 }

@@ -1,194 +1,156 @@
 package net.renan.photonplugin.blockly;
 
 import net.mcreator.ui.MCreator;
-import net.renan.photonplugin.log.Log;
+import net.renan.photonplugin.io.PhotonLog;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
+// JavaFX is only touched through reflection so the plugin still loads without it (null API = calls return their fallback; runOnFx runs the task inline).
 final class FXCompat {
 
-    static final LazyResolution<Method> PLATFORM_RUN_LATER = new LazyResolution<>(
-            "javafx.application.Platform.runLater(Runnable)",
-            () -> forNameAnyLoader("javafx.application.Platform").getMethod("runLater", Runnable.class));
-    static final LazyResolution<Method> PLATFORM_ENTER_NESTED = new LazyResolution<>(
-            "javafx.application.Platform.enterNestedEventLoop(Object)",
-            () -> forNameAnyLoader("javafx.application.Platform").getMethod("enterNestedEventLoop", Object.class));
-    static final LazyResolution<Method> PLATFORM_EXIT_NESTED = new LazyResolution<>(
-            "javafx.application.Platform.exitNestedEventLoop(Object, Object)",
-            () -> forNameAnyLoader("javafx.application.Platform").getMethod("exitNestedEventLoop", Object.class, Object.class));
-    static final LazyResolution<Class<?>> WEBVIEW_CLASS = new LazyResolution<>(
-            "javafx.scene.web.WebView",
-            () -> forNameAnyLoader("javafx.scene.web.WebView"));
-    static final LazyResolution<Class<?>> PARENT_CLASS = new LazyResolution<>(
-            "javafx.scene.Parent",
-            () -> forNameAnyLoader("javafx.scene.Parent"));
-    static final LazyResolution<Method> WEBVIEW_GET_ENGINE = new LazyResolution<>(
-            "WebView.getEngine()",
-            () -> WEBVIEW_CLASS.get().getMethod("getEngine"));
-    static final LazyResolution<Method> PARENT_GET_CHILDREN = new LazyResolution<>(
-            "Parent.getChildrenUnmodifiable()",
-            () -> PARENT_CLASS.get().getMethod("getChildrenUnmodifiable"));
-    static final LazyResolution<Method> WEBENGINE_EXECUTE_SCRIPT = new LazyResolution<>(
-            "WebEngine.executeScript(String)",
-            () -> forNameAnyLoader("javafx.scene.web.WebEngine").getMethod("executeScript", String.class));
-    static final LazyResolution<Method> WEBENGINE_GET_LOAD_WORKER = new LazyResolution<>(
-            "WebEngine.getLoadWorker()",
-            () -> forNameAnyLoader("javafx.scene.web.WebEngine").getMethod("getLoadWorker"));
-    static final LazyResolution<Method> WORKER_STATE_PROPERTY = new LazyResolution<>(
-            "javafx.concurrent.Worker.stateProperty()",
-            () -> forNameAnyLoader("javafx.concurrent.Worker").getMethod("stateProperty"));
-    static final LazyResolution<Class<?>> WORKER_STATE_CLASS = new LazyResolution<>(
-            "javafx.concurrent.Worker$State",
-            () -> forNameAnyLoader("javafx.concurrent.Worker$State"));
-
-    static final LazyResolution<Object> WORKER_STATE_SUCCEEDED = new LazyResolution<>(
-            "javafx.concurrent.Worker$State.SUCCEEDED",
-            () -> {
-                Class<?> stateClass = WORKER_STATE_CLASS.get();
-                if (stateClass == null) return null;
-                for (Object constant : stateClass.getEnumConstants()) {
-                    if ("SUCCEEDED".equals(((Enum<?>) constant).name())) {
-                        return constant;
-                    }
-                }
-                throw new NoSuchFieldException("SUCCEEDED constant not found on Worker.State");
-            });
-    static final LazyResolution<Class<?>> CHANGE_LISTENER_CLASS = new LazyResolution<>(
-            "javafx.beans.value.ChangeListener",
-            () -> forNameAnyLoader("javafx.beans.value.ChangeListener"));
-    static final LazyResolution<Method> OBSERVABLE_VALUE_ADD_LISTENER = new LazyResolution<>(
-            "javafx.beans.value.ObservableValue.addListener(ChangeListener)",
-            () -> forNameAnyLoader("javafx.beans.value.ObservableValue")
-                    .getMethod("addListener", CHANGE_LISTENER_CLASS.get()));
-    static final LazyResolution<Method> JSOBJECT_SET_MEMBER = new LazyResolution<>(
-            "JSObject.setMember(String, Object)",
-            () -> forNameAnyLoader("netscape.javascript.JSObject").getMethod("setMember", String.class, Object.class));
-    static final LazyResolution<Method> JSOBJECT_CALL = new LazyResolution<>(
-            "JSObject.call(String, Object[])",
-            () -> forNameAnyLoader("netscape.javascript.JSObject").getMethod("call", String.class, Object[].class));
+    private static final Api API = resolve();
 
     private FXCompat() {
     }
 
-    static void runOnFxThreadOrDirect(Runnable task) {
-        Method runLater = PLATFORM_RUN_LATER.get();
-        if (runLater == null) {
-            task.run();
-            return;
-        }
-        try {
-            runLater.invoke(null, task);
-        } catch (Throwable t) {
-            Log.warn("Platform.runLater(...) invocation failed; executing directly instead.", t);
-            task.run();
-        }
+    static boolean isFxThread() {
+        return guarded("Platform.isFxApplicationThread", false, () -> (Boolean) API.isFxThread().invoke(null));
     }
 
-    static boolean attachWebEngineLoadListener(Object webEngine, Runnable onSucceeded) {
-        if (webEngine == null) return false;
-        try {
-            Method getLoadWorker = WEBENGINE_GET_LOAD_WORKER.get();
-            Method stateProperty = WORKER_STATE_PROPERTY.get();
-            Class<?> changeListenerClass = CHANGE_LISTENER_CLASS.get();
-            Method addListener = OBSERVABLE_VALUE_ADD_LISTENER.get();
-            Object succeeded = WORKER_STATE_SUCCEEDED.get();
-            if (getLoadWorker == null || stateProperty == null || changeListenerClass == null
-                    || addListener == null || succeeded == null) {
-                return false;
-            }
-
-            Object worker = getLoadWorker.invoke(webEngine);
-            if (worker == null) return false;
-
-            Object stateObservable = stateProperty.invoke(worker);
-            if (stateObservable == null) return false;
-
-            Object listenerProxy = Proxy.newProxyInstance(
-                    changeListenerClass.getClassLoader(),
-                    new Class<?>[]{changeListenerClass},
-                    (proxy, method, args) -> {
-                        switch (method.getName()) {
-                            case "changed" -> {
-                                if (args != null && args.length == 3 && succeeded.equals(args[2])) {
-                                    onSucceeded.run();
-                                }
-                                return null;
-                            }
-                            case "equals" -> {
-                                return proxy == (args != null && args.length > 0 ? args[0] : null);
-                            }
-                            case "hashCode" -> {
-                                return System.identityHashCode(proxy);
-                            }
-                            case "toString" -> {
-                                return "WebEngineLoadListenerProxy@" + Integer.toHexString(System.identityHashCode(proxy));
-                            }
-                            default -> {
-                                return null;
-                            }
-                        }
-                    });
-
-            addListener.invoke(stateObservable, listenerProxy);
+    // Without JavaFX (or if runLater fails), just run the task inline.
+    static void runOnFx(Runnable task) {
+        boolean queued = guarded("Platform.runLater", false, () -> {
+            API.runLater().invoke(null, task);
             return true;
-        } catch (Throwable t) {
-            Log.warn("Failed to attach WebEngine load-state listener.", t);
-            return false;
+        });
+        if (!queued) task.run();
+    }
+
+    // Blocks the FX thread (while it keeps processing events) until exitNestedLoop(key, value) is called, then returns that value. Null on failure.
+    static Object enterNestedLoop(Object key) {
+        return guarded("Platform.enterNestedEventLoop", null, () -> API.enterLoop().invoke(null, key));
+    }
+
+    static void exitNestedLoop(Object key, Object value) {
+        guarded("Platform.exitNestedEventLoop", null, () -> API.exitLoop().invoke(null, key, value));
+    }
+
+    // Finds the WebEngine by walking the node tree down from the panel's scene root.
+    static Object findWebEngine(Object panel) {
+        return panel == null ? null : guarded("WebEngine lookup", null, () -> {
+            Object scene = panel.getClass().getMethod("getScene").invoke(panel);
+            return engineIn(scene == null ? null : scene.getClass().getMethod("getRoot").invoke(scene));
+        });
+    }
+
+    static boolean setWindowMember(Object engine, String name, Object value) {
+        return engine != null && guarded("window." + name + " injection", false, () -> {
+            Object window = API.executeScript().invoke(engine, "window");
+            if (window == null) return false;
+            API.setMember().invoke(window, name, value);
+            return true;
+        });
+    }
+
+    static void callJs(Object jsObject, String function, Object... args) {
+        if (jsObject != null) {
+            guarded("JSObject.call(" + function + ")", null, () -> API.call().invoke(jsObject, function, args));
         }
     }
 
-    private static Class<?> forNameAnyLoader(String className) throws ClassNotFoundException {
-        ClassLoader[] candidates = {
-                Thread.currentThread().getContextClassLoader(),
-                MCreator.class.getClassLoader(),
-                ClassLoader.getSystemClassLoader()
-        };
-
-        ClassNotFoundException last = null;
-        for (ClassLoader loader : candidates) {
-            if (loader == null) continue;
-            try {
-                return Class.forName(className, false, loader);
-            } catch (ClassNotFoundException e) {
-                last = e;
-            }
-        }
-        throw last != null ? last : new ClassNotFoundException(className);
-    }
-
-    static final class LazyResolution<T> {
-        private final String description;
-        private final ThrowingSupplier<T> resolver;
-        private volatile boolean attempted = false;
-        private volatile T value;
-
-        LazyResolution(String description, ThrowingSupplier<T> resolver) {
-            this.description = description;
-            this.resolver = resolver;
-        }
-
-        T get() {
-            if (!attempted) {
-                synchronized (this) {
-                    if (!attempted) {
-                        try {
-                            value = resolver.get();
-                        } catch (Throwable t) {
-                            Log.warn("'" + description + "' is not available in this MCreator/JavaFX runtime; related functionality will fall back gracefully.", t);
-                            value = null;
-                        } finally {
-                            attempted = true;
+    // This is a dynamic proxy because ChangeListener is only reachable through reflection. Only 'changed' does anything,
+    // so the Object methods have to be handled by hand.
+    static boolean onLoadSucceeded(Object engine, Runnable task) {
+        return engine != null && guarded("WebEngine load listener", false, () -> {
+            Object state = API.stateProperty().invoke(API.getLoadWorker().invoke(engine));
+            Class<?> type = API.addListener().getParameterTypes()[0]; // ChangeListener
+            Object listener = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "changed" -> {
+                            if (API.succeeded().equals(args[2])) task.run();
+                            yield null;
                         }
-                    }
-                }
-            }
-            return value;
-        }
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        case "toString" -> "PhotonLoadListener@" + Integer.toHexString(System.identityHashCode(proxy));
+                        default -> null;
+                    });
+            API.addListener().invoke(state, listener);
+            return true;
+        });
+    }
 
-        @FunctionalInterface
-        interface ThrowingSupplier<T> {
-            T get() throws Throwable;
+    private static Object engineIn(Object node) throws ReflectiveOperationException {
+        // getEngine() is declared on WebView and getChildrenUnmodifiable() on Parent, so the declaring class doubles as the instanceof check
+        if (API.getEngine().getDeclaringClass().isInstance(node)) return API.getEngine().invoke(node);
+        if (API.children().getDeclaringClass().isInstance(node) && API.children().invoke(node) instanceof Iterable<?> kids) {
+            for (Object kid : kids) {
+                Object engine = engineIn(kid);
+                if (engine != null) return engine;
+            }
         }
+        return null;
+    }
+
+    // Without JavaFX it quietly returns the fallback. A reflection failure logs a warning and returns the fallback.
+    private static <T> T guarded(String what, T fallback, Call<T> call) {
+        if (API == null) return fallback;
+        try {
+            return call.get();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            PhotonLog.warn(what + " failed.", e);
+            return fallback;
+        }
+    }
+
+    private static Api resolve() {
+        try {
+            return new Api(
+                    method("javafx.application.Platform", "runLater", Runnable.class),
+                    method("javafx.application.Platform", "isFxApplicationThread"),
+                    method("javafx.application.Platform", "enterNestedEventLoop", Object.class),
+                    method("javafx.application.Platform", "exitNestedEventLoop", Object.class, Object.class),
+                    method("javafx.scene.web.WebView", "getEngine"),
+                    method("javafx.scene.Parent", "getChildrenUnmodifiable"),
+                    method("javafx.scene.web.WebEngine", "executeScript", String.class),
+                    method("javafx.scene.web.WebEngine", "getLoadWorker"),
+                    method("javafx.concurrent.Worker", "stateProperty"),
+                    method("javafx.beans.value.ObservableValue", "addListener", load("javafx.beans.value.ChangeListener")),
+                    load("javafx.concurrent.Worker$State").getField("SUCCEEDED").get(null),
+                    method("netscape.javascript.JSObject", "setMember", String.class, Object.class),
+                    method("netscape.javascript.JSObject", "call", String.class, Object[].class));
+        } catch (ReflectiveOperationException | RuntimeException |
+                 LinkageError e) { // a static initializer must never throw
+            PhotonLog.info("JavaFX not available (%s); legacy WebView bridge disabled.", e.toString());
+            return null;
+        }
+    }
+
+    private static Method method(String type, String name, Class<?>... params) throws ReflectiveOperationException {
+        return load(type).getMethod(name, params);
+    }
+
+    // Tries several class loaders since the plugin's own loader might not see the JavaFX classes.
+    private static Class<?> load(String name) throws ClassNotFoundException {
+        for (ClassLoader loader : new ClassLoader[]{Thread.currentThread().getContextClassLoader(),
+                MCreator.class.getClassLoader(), ClassLoader.getSystemClassLoader()}) {
+            try {
+                if (loader != null) return Class.forName(name, false, loader);
+            } catch (ClassNotFoundException ignored) { // try the next loader
+            }
+        }
+        throw new ClassNotFoundException(name);
+    }
+
+    @FunctionalInterface
+    private interface Call<T> {
+        T get() throws ReflectiveOperationException;
+    }
+
+    // Reflection methods, resolved once at startup.
+    private record Api(Method runLater, Method isFxThread, Method enterLoop, Method exitLoop,
+                       Method getEngine, Method children, Method executeScript, Method getLoadWorker,
+                       Method stateProperty, Method addListener, Object succeeded, Method setMember, Method call) {
     }
 }

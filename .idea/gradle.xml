@@ -8,7 +8,7 @@
         <option name="gradleJvm" value="jbrsdk_jcef-21" />
         <option name="modules">
           <set>
-            <option value="$PROJECT_DIR$/../Mcreator" />
+            <option value="$PROJECT_DIR$/../MCreator" />
             <option value="$PROJECT_DIR$" />
           </set>
         </option>

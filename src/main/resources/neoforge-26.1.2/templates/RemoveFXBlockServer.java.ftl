@@ -1,38 +1,13 @@
 package ${package}.photon_plugin;
 
 import com.lowdragmc.photon.command.RemoveBlockEffectCommand;
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
-import net.neoforged.neoforge.network.PacketDistributor;
-import org.slf4j.Logger;
-
-import java.lang.reflect.Field;
+import net.minecraft.world.level.LevelAccessor;
 
 public final class RemoveFXBlockServer {
 
-    private static final Logger LOGGER = LogUtils.getLogger();
-    private static final Field POS_FIELD;
-
-    static {
-        Field field = null;
-        try {
-            field = RemoveBlockEffectCommand.class.getDeclaredField("pos");
-            field.setAccessible(true);
-        } catch (Exception e) {
-            LOGGER.error("[RemoveFXBlockServer] Could not locate/access 'pos' field in " +
-                    "RemoveBlockEffectCommand via reflection. Effect removal by block position " +
-                    "will be unavailable until this is fixed. Cause: {}", e.getMessage(), e);
-        }
-        POS_FIELD = field;
-    }
-
     private RemoveFXBlockServer() {
-    }
-
-    private static Identifier resolveEffectLocation(String name) {
-        if (name == null || name.isEmpty()) return null;
-        return name.indexOf(':') >= 0 ? Identifier.tryParse(name) : Identifier.tryParse("photon:" + name);
     }
 
     public static RemoveBuilder destroy(double x, double y, double z) {
@@ -40,94 +15,33 @@ public final class RemoveFXBlockServer {
     }
 
     public static RemoveBuilder destroy(BlockPos pos) {
-        return new RemoveBuilder(pos);
+        return new RemoveBuilder(PhotonFx.immutable(pos));
     }
 
-    public static class RemoveBuilder {
+    public static final class RemoveBuilder extends PhotonFx.Removal<RemoveBuilder> {
         private final BlockPos pos;
-        private String effectName;
-        private boolean force = false;
-        private int delay = 0;
+        private LevelAccessor level;
 
-        protected RemoveBuilder(BlockPos pos) {
+        private RemoveBuilder(BlockPos pos) {
             this.pos = pos;
         }
 
-        public RemoveBuilder name(String name) {
-            this.effectName = name;
-            return this;
-        }
-
-        public RemoveBuilder force(boolean force) {
-            this.force = force;
-            return this;
-        }
-
-        public RemoveBuilder delay(int delayTicks) {
-            this.delay = Math.max(0, delayTicks);
+        public RemoveBuilder level(LevelAccessor level) {
+            this.level = level;
             return this;
         }
 
         public void send() {
-            try {
-                if (this.pos == null) {
-                    LOGGER.warn("[RemoveFXBlockServer] Null BlockPos provided for effect removal{}.",
-                            describeEffect());
-                    return;
-                }
-                if (POS_FIELD == null) {
-                    LOGGER.error("[RemoveFXBlockServer] Operation canceled: reflective access to 'pos' field " +
-                            "in RemoveBlockEffectCommand is unavailable (static initialization failed).");
-                    return;
-                }
-
-                Identifier resolvedLocation = null;
-                if (this.effectName != null && !this.effectName.isEmpty()) {
-                    resolvedLocation = resolveEffectLocation(this.effectName);
-                    if (resolvedLocation == null) {
-                        LOGGER.error("[RemoveFXBlockServer] Invalid effect name '{}' could not be parsed into an Identifier.",
-                                this.effectName);
-                        return;
-                    }
-                }
-
-                final Identifier finalLocation = resolvedLocation;
-                final BlockPos finalPos = this.pos;
-                final boolean finalForce = this.force;
-
-                ServerEffectScheduler.queueServerWork(this.delay, () -> {
-                    try {
-                        var removePacket = new RemoveBlockEffectCommand();
-
-                        try {
-                            POS_FIELD.set(removePacket, finalPos);
-                        } catch (Exception e) {
-                            LOGGER.error("[RemoveFXBlockServer] Failed to set block position via reflection " +
-                                    "for effect{} at {}: {}", describeEffect(), finalPos, e.getMessage(), e);
-                            return;
-                        }
-
-                        removePacket.setForce(finalForce);
-                        if (finalLocation != null) {
-                            removePacket.setLocation(finalLocation);
-                        }
-
-                        PacketDistributor.sendToAllPlayers(removePacket);
-                    } catch (Exception e) {
-                        LOGGER.error("[RemoveFXBlockServer] Critical error while sending removal packet{} at position {}: {}",
-                                describeEffect(), finalPos, e.getMessage(), e);
-                    }
-                });
-            } catch (Exception e) {
-                LOGGER.error("[RemoveFXBlockServer] Failed to process removal request{} at position {}. Cause: {}",
-                        describeEffect(), this.pos, e.getMessage(), e);
-            }
+            if (pos == null || invalidName()) return;
+            ServerEffectScheduler.broadcast(PhotonFx.SYNC_DELAY + delay, level, PhotonFx.chunk(pos), new BlockRemovePayload(pos, force, id()));
         }
+    }
 
-        private String describeEffect() {
-            return (this.effectName != null && !this.effectName.isEmpty())
-                    ? " for effect '" + this.effectName + "'"
-                    : " (all effects)";
+    private static final class BlockRemovePayload extends RemoveBlockEffectCommand {
+        private BlockRemovePayload(BlockPos pos, boolean force, Identifier id) {
+            this.pos = pos;
+            this.force = force;
+            this.location = id;
         }
     }
 }

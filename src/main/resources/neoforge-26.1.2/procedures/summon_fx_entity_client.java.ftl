@@ -10,7 +10,7 @@ SummonFXEntityClient.create(${input$Entity})
     .scale(${input_list$ScaleX[0]}, ${input_list$ScaleY[0]}, ${input_list$ScaleZ[0]})
 </#if>
 <#if input_list$Delay?size gt 0>
-    .delay(${input_list$Delay[0]})
+    .delay(${opt.toInt(input_list$Delay[0])})
 </#if>
 <#if input_list$Death?size gt 0>
     .forcedDeath(${input_list$Death[0]})

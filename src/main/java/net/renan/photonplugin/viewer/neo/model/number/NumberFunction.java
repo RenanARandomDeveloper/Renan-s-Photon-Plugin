@@ -1,0 +1,131 @@
+package net.renan.photonplugin.viewer.neo.model.number;
+
+import net.renan.photonplugin.viewer.common.math.ColorMath;
+import net.renan.photonplugin.viewer.common.math.CurveSegment;
+
+import java.util.List;
+import java.util.function.DoubleSupplier;
+
+public sealed interface NumberFunction {
+    static NumberFunction constant(double value) {
+        return new Constant(value);
+    }
+
+    double get(double t, DoubleSupplier lerp);
+
+    default double get(double t) {
+        return get(t, () -> 0.5);
+    }
+
+    default void sampleRgba(double t, DoubleSupplier lerp, float[] out) {
+        int argb = (int) Math.round(get(t, lerp));
+        out[0] = ColorMath.red(argb) / 255f;
+        out[1] = ColorMath.green(argb) / 255f;
+        out[2] = ColorMath.blue(argb) / 255f;
+        out[3] = ColorMath.alpha(argb) / 255f;
+    }
+
+    record Constant(double value) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            return value;
+        }
+    }
+
+    record RandomConstant(double a, double b) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            double min = Math.min(a, b);
+            double max = Math.max(a, b);
+            return min + lerp.getAsDouble() * (max - min);
+        }
+    }
+
+    record Color(int argb) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            return argb;
+        }
+    }
+
+    record RandomColor(int argbA, int argbB) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            return ColorMath.blendArgb(argbA, argbB, (float) lerp.getAsDouble());
+        }
+    }
+
+    record GradientColor(Gradient gradient) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            return gradient.getColor((float) t);
+        }
+
+        @Override
+        public void sampleRgba(double t, DoubleSupplier lerp, float[] out) {
+            float[] c = gradient.getRgba((float) t);
+            System.arraycopy(c, 0, out, 0, 4);
+        }
+    }
+
+    record RandomGradientColor(Gradient gradientA, Gradient gradientB) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            int a = gradientA.getColor((float) t);
+            int b = gradientB.getColor((float) t);
+            return ColorMath.blendArgb(a, b, (float) lerp.getAsDouble());
+        }
+
+        @Override
+        public void sampleRgba(double t, DoubleSupplier lerp, float[] out) {
+            float[] a = gradientA.getRgba((float) t);
+            float[] b = gradientB.getRgba((float) t);
+            float f = (float) lerp.getAsDouble();
+            for (int i = 0; i < 4; i++) {
+                out[i] = a[i] + (b[i] - a[i]) * f;
+            }
+        }
+    }
+
+    record HdrColor(float[] a, float[] b) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            float blend = a == b ? 0f : (float) lerp.getAsDouble();
+            int argb = 0;
+            for (int i = 0; i < 4; i++) {
+                float v = a[i] + (b[i] - a[i]) * blend;
+                int ch = (int) (Math.max(0f, Math.min(1f, v)) * 255f);
+                int shift = i == 3 ? 24 : 16 - 8 * i;
+                argb |= ch << shift;
+            }
+            return argb;
+        }
+
+        @Override
+        public void sampleRgba(double t, DoubleSupplier lerp, float[] out) {
+            float blend = a == b ? 0f : (float) lerp.getAsDouble();
+            for (int i = 0; i < 4; i++) {
+                out[i] = a[i] + (b[i] - a[i]) * blend;
+            }
+        }
+    }
+
+    record Curve(float lower, float upper, List<CurveSegment> segments) implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            float curveY = CurveSegment.evaluateCurveY(segments, (float) t);
+            return lower + (upper - lower) * curveY;
+        }
+    }
+
+    record RandomCurve(float lower, float upper, List<CurveSegment> segmentsA, List<CurveSegment> segmentsB)
+            implements NumberFunction {
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            float a = CurveSegment.evaluateCurveY(segmentsA, (float) t);
+            float b = CurveSegment.evaluateCurveY(segmentsB, (float) t);
+            float randomY = a == b ? a : (float) (Math.min(a, b) + lerp.getAsDouble() * Math.abs(a - b));
+            return lower + (upper - lower) * randomY;
+        }
+    }
+}

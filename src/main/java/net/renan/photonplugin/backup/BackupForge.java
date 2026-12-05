@@ -1,7 +1,6 @@
 package net.renan.photonplugin.backup;
 
 import net.mcreator.ui.MCreator;
-import net.renan.photonplugin.backup.core.BackupModuleSupport;
 
 public final class BackupForge {
     private BackupForge() {

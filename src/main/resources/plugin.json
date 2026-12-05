@@ -3,13 +3,13 @@
   "supportedversions": [
     2024002, 2024003, 2024004,
     2025001, 2025002, 2025003,
-    2026001, 2026002
+    2026001, 2026002, 2026003
   ],
   "weight": 7000,
   "javaplugin": "net.renan.photonplugin.Photon",
   "info": {
     "name": "Renan's Photon Plugin",
-    "version": "3.0.2",
+    "version": "4.0",
     "description": "Added support for the Photon API to MCreator",
     "author": "Renan",
     "pluginPageID": 120961,

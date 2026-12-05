@@ -1,42 +1,40 @@
 package net.renan.photonplugin.foldercreators;
 
-import net.renan.photonplugin.log.Log;
+import net.renan.photonplugin.io.PhotonLog;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-public abstract class FolderCreator {
-    protected abstract String getBaseRelativePath();
+final class FolderCreator {
 
-    protected abstract String[] getFolderStructure();
+    private FolderCreator() {
+    }
 
-    protected void buildStructure(File workspaceRoot) {
-        if (workspaceRoot == null) {
-            Log.error("Workspace root cannot be null.");
+    static void buildStructure(File workspaceRoot, String base, String... folders) {
+        if (workspaceRoot == null || !workspaceRoot.isDirectory()) {
+            PhotonLog.error("Invalid workspace root, skipping folder creation: " + workspaceRoot);
             return;
         }
 
-        Path basePath = workspaceRoot.toPath().resolve(getBaseRelativePath());
+        Path baseDir = workspaceRoot.toPath().resolve(base);
 
-        for (String relativePath : getFolderStructure()) {
-            Path target = basePath.resolve(relativePath);
+        for (String folder : folders) {
+            Path target = baseDir.resolve(folder);
 
-            if (Files.exists(target)) {
-                if (!Files.isDirectory(target)) {
-                    Log.warn("Path already exists but is not a directory, skipping: %s", target);
-                } else {
-                    Log.info("Directory already exists, skipping: %s", target);
-                }
+            if (Files.isDirectory(target)) {
                 continue;
             }
 
             try {
                 Files.createDirectories(target);
-                Log.info("Created: %s", target);
+                PhotonLog.info("Created: %s", target);
+            } catch (FileAlreadyExistsException e) {
+                PhotonLog.warn("Path already exists but is not a directory, skipping: %s", target);
             } catch (IOException e) {
-                Log.error(String.format("Failed to create directory '%s'", target), e);
+                PhotonLog.error("Failed to create directory '" + target + "'", e);
             }
         }
     }

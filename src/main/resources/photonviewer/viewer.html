@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Photon FX viewer</title>
+    <style>
+        html, body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #2b2f36;
+            font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #view {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #view.hidden {
+            visibility: hidden;
+        }
+
+        #message {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 16px;
+            box-sizing: border-box;
+            text-align: center;
+            color: #a8adb5;
+            pointer-events: none;
+        }
+
+        #message:empty {
+            display: none;
+        }
+
+        #hint, #badge {
+            position: absolute;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        #hint {
+            left: 8px;
+            bottom: 6px;
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.43);
+        }
+
+        #badge {
+            right: 8px;
+            top: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            color: rgba(255, 255, 255, 0.67);
+        }
+
+        .off {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+<canvas id="view" class="hidden"></canvas>
+<div id="message"></div>
+<div id="hint" class="off"></div>
+<div id="badge" class="off"></div>
+<script src="viewer-frame-protocol.js"></script>
+<script src="viewer-renderer.js"></script>
+<script src="viewer-input.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

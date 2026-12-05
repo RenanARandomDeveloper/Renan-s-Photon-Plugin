@@ -11,4 +11,5 @@ ModifyFXBlockServer.modify(${input$X}, ${input$Y}, ${input$Z})
 <#if input_list$ScaleX?size gt 0>
     .scale(${input_list$ScaleX[0]}, ${input_list$ScaleY[0]}, ${input_list$ScaleZ[0]})
 </#if>
+.level(world)
 .send();

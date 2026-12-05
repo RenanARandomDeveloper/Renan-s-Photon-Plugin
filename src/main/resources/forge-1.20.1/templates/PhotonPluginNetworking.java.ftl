@@ -4,8 +4,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.Optional;
 
 @Mod.EventBusSubscriber(modid = "${modid}", bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class PhotonPluginNetworking {
@@ -19,17 +22,20 @@ public final class PhotonPluginNetworking {
             PROTOCOL_VERSION::equals
     );
 
+    public interface PluginPacket {
+    }
+
     private PhotonPluginNetworking() {
     }
 
     @SubscribeEvent
     public static void onCommonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
-            int id = 0;
-            CHANNEL.registerMessage(id++, ModifyEntityEffectPacket.class,
-                    ModifyEntityEffectPacket::encode, ModifyEntityEffectPacket::decode, ModifyEntityEffectPacket::handle);
-            CHANNEL.registerMessage(id++, ModifyBlockEffectPacket.class,
-                    ModifyBlockEffectPacket::encode, ModifyBlockEffectPacket::decode, ModifyBlockEffectPacket::handle);
+            var toClient = Optional.of(NetworkDirection.PLAY_TO_CLIENT);
+            CHANNEL.registerMessage(0, ModifyEntityEffectPacket.class,
+                    ModifyEntityEffectPacket::encode, ModifyEntityEffectPacket::decode, ModifyEntityEffectPacket::handle, toClient);
+            CHANNEL.registerMessage(1, ModifyBlockEffectPacket.class,
+                    ModifyBlockEffectPacket::encode, ModifyBlockEffectPacket::decode, ModifyBlockEffectPacket::handle, toClient);
         });
     }
 }

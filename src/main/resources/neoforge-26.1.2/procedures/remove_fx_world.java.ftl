@@ -8,4 +8,5 @@ RemoveFXBlockServer.destroy(${input$X}, ${input$Y}, ${input$Z})
 <#if input_list$Delay?size gt 0>
     .delay(${opt.toInt(input_list$Delay[0])})
 </#if>
+.level(world)
 .send();

@@ -4,7 +4,7 @@ if (mc.player != null && mc.isSameThread()) {
 
 if (mc.particleEngine instanceof com.lowdragmc.photon.core.mixins.accessor.ParticleEngineAccessor accessor) {
 accessor.getParticles().entrySet().removeIf(entry ->
-entry.getKey() instanceof com.lowdragmc.photon.client.gameobject.emitter.ParticleQueueRenderType ||
+entry.getKey() instanceof com.lowdragmc.photon.client.gameobject.emitter.PhotonParticleRenderType ||
 entry.getKey() == com.lowdragmc.photon.client.gameobject.FXObject.NO_RENDER_RENDER_TYPE);
 }
 com.lowdragmc.photon.client.fx.EntityEffect.CACHE.clear();

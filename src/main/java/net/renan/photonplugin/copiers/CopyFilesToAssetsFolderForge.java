@@ -1,53 +1,23 @@
 package net.renan.photonplugin.copiers;
 
+import net.renan.photonplugin.copiers.CopyFilesToAssetsFolder.Mapping;
+
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Path;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
+import java.util.Set;
 
-public class CopyFilesToAssetsFolderForge extends CopyFilesToAssetsFolder {
-    private static final String PROJECTS_STAGING_FOLDER = "projects";
-
-    private static final Map<String, CopyFilesToAssetsFolderForge> INSTANCES = new ConcurrentHashMap<>();
+public final class CopyFilesToAssetsFolderForge {
+    private static final List<Mapping> MAPPINGS = List.of(
+            new Mapping("run/ldlib", Mapping.RESOURCES, Set.of("projects")));
 
     private CopyFilesToAssetsFolderForge() {
     }
 
-    private static String instanceKey(File workspaceRoot) {
-        try {
-            return workspaceRoot.getCanonicalPath();
-        } catch (IOException e) {
-            return workspaceRoot.getAbsolutePath();
-        }
-    }
-
     public static void startSync(File workspaceRoot) {
-        if (workspaceRoot == null) {
-            return;
-        }
-        CopyFilesToAssetsFolderForge instance = INSTANCES.computeIfAbsent(instanceKey(workspaceRoot),
-                key -> new CopyFilesToAssetsFolderForge());
-        instance.start(workspaceRoot);
+        CopyFilesToAssetsFolder.start(workspaceRoot, MAPPINGS);
     }
 
     public static void stopSync(File workspaceRoot) {
-        if (workspaceRoot == null) {
-            return;
-        }
-        CopyFilesToAssetsFolderForge instance = INSTANCES.remove(instanceKey(workspaceRoot));
-        if (instance != null) {
-            instance.stop();
-        }
-    }
-
-    @Override
-    protected String getSourceRelativePath() {
-        return "run/ldlib";
-    }
-
-    @Override
-    protected boolean shouldExclude(Path path) {
-        return isNamed(path, PROJECTS_STAGING_FOLDER);
+        CopyFilesToAssetsFolder.stop(workspaceRoot);
     }
 }

@@ -1,0 +1,32 @@
+package net.renan.photonplugin.viewer.neo.model.object;
+
+import net.renan.photonplugin.viewer.common.model.BlendMode;
+import net.renan.photonplugin.viewer.common.model.RenderSettings;
+import net.renan.photonplugin.viewer.neo.model.number.NumberFunction;
+import net.renan.photonplugin.viewer.neo.model.scene.MaterialLayer;
+import net.renan.photonplugin.viewer.neo.model.setting.LightOverLifetime;
+import net.renan.photonplugin.viewer.neo.model.setting.UvAnimation;
+
+import java.util.List;
+
+public final class TrailConfig extends CopyableConfig<TrailConfig> implements FxObjectData {
+    public int duration = 100;
+    public boolean looping = true;
+    public int startDelay;
+    public int time = 20;
+    public float minVertexDistance = 0.05f;
+
+    public boolean smoothInterpolation;
+
+    public UvMode uvMode = UvMode.STRETCH;
+    public NumberFunction widthOverTrail = NumberFunction.constant(0.2);
+    public NumberFunction colorOverTrail = NumberFunction.constant(-1);
+
+    public UvAnimation uvAnimation;
+    public List<MaterialLayer> materials = List.of();
+    public BlendMode blendMode;
+    public RenderSettings renderSettings = RenderSettings.DEFAULT;
+    public LightOverLifetime lights = LightOverLifetime.fullBright();
+
+    public enum UvMode {STRETCH, TILE}
+}

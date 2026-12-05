@@ -1,6 +1,5 @@
 package net.renan.photonplugin;
 
-import net.mcreator.generator.Generator;
 import net.mcreator.generator.GeneratorFlavor;
 import net.mcreator.plugin.JavaPlugin;
 import net.mcreator.plugin.Plugin;
@@ -16,143 +15,100 @@ import net.renan.photonplugin.fixers.AssetPlacement;
 import net.renan.photonplugin.fixers.ForgeMixinsExtra;
 import net.renan.photonplugin.foldercreators.FolderCreatorForge;
 import net.renan.photonplugin.foldercreators.FolderCreatorNeo;
-import net.renan.photonplugin.log.Log;
-import net.renan.photonplugin.menus.resource.forge.ResourceMenusForge;
-import net.renan.photonplugin.menus.resource.neo.ResourceMenusNeo;
-import net.renan.photonplugin.menus.workspace.WorkspaceMenuForge;
-import net.renan.photonplugin.menus.workspace.WorkspaceMenuNeo;
-import net.renan.photonplugin.workspaceclass.WorkspaceClassGenerationGuard;
-import net.renan.photonplugin.workspaceclass.WorkspaceClassRemover;
-import net.renan.photonplugin.workspaceclass.create.WorkspaceClassGeneratorForge;
-import net.renan.photonplugin.workspaceclass.create.WorkspaceClassGeneratorNeo;
+import net.renan.photonplugin.io.PhotonLog;
+import net.renan.photonplugin.ui.resources.ResourceMenusForge;
+import net.renan.photonplugin.ui.resources.ResourceMenusNeo;
+import net.renan.photonplugin.ui.workspace.WorkspaceMenuForge;
+import net.renan.photonplugin.ui.workspace.WorkspaceMenuNeo;
 
 import javax.swing.*;
-import java.io.File;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import java.util.List;
 
-public class Photon extends JavaPlugin {
-    private static final Logger LOG = Logger.getLogger(Photon.class.getName());
+public final class Photon extends JavaPlugin {
+    private static final String DEPENDENCY = "photon_plugin";
+    private static final String MCREATOR_2025_2 = "2025002";
 
     public Photon(Plugin plugin) {
         super(plugin);
+        PhotonMetadata.init(plugin);
 
-        try {
+        addListener(MCreatorLoadedEvent.class, e -> sync(e.getMCreator(), false));
+        addListener(WorkspaceRefactoringEvent.class, e -> sync(e.getMCreator(), true));
+
+        guard("Photon plugin failed to register the Blockly bridge.", () -> {
             BlocklyListener.register(this);
+            PhotonLog.info("Photon plugin was successfully loaded.");
+        });
+    }
 
-            addListener(MCreatorLoadedEvent.class, event -> SwingUtilities.invokeLater(() -> {
-                MCreator mcreator = event.getMCreator();
-                if (!isPhotonDependency(mcreator)) {
-                    info("Plugin was not activated: current workspace does not contain 'photon_plugin' dependency.");
-                    return;
-                }
+    private static void sync(MCreator m, boolean stopFirst) {
+        SwingUtilities.invokeLater(() -> guard("Failed to sync Photon systems.", () -> {
+            var flavor = flavorOf(m);
+            if (stopFirst) {
+                PhotonLog.info("Deactivating generator flavor: %s", flavor.name());
+                toggles(flavor, m).reversed().forEach(t -> guard("Deactivation step failed.", t.off()));
+            }
 
-                info("Workspace loaded with Photon dependency.");
-                activateFlavor(mcreator);
-            }));
+            if (!dependsOnPhoton(m)) {
+                PhotonLog.info("Photon inactive: workspace does not contain '%s' dependency.", DEPENDENCY);
+                return;
+            }
 
-            addListener(WorkspaceRefactoringEvent.class, event -> SwingUtilities.invokeLater(() -> {
-                MCreator mcreator = event.getMCreator();
-                if (isPhotonDependency(mcreator)) {
-                    info("Workspace refactored with Photon dependency.");
-                    activateFlavor(mcreator);
-                } else {
-                    info("Workspace refactored without Photon dependency.");
-                    deactivateFlavor(mcreator);
-                }
-            }));
+            PhotonLog.info("Activating generator flavor: %s", flavor.name());
+            toggles(flavor, m).forEach(t -> guard("Activation step failed.", t.on()));
+        }));
+    }
 
-            info("Photon plugin was successfully loaded.");
+    private static boolean dependsOnPhoton(MCreator m) {
+        return m.getWorkspace().getWorkspaceSettings().getMCreatorDependencies().contains(DEPENDENCY);
+    }
 
-        } catch (Throwable t) {
-            error("Photon plugin failed to load.", t);
+    private static GeneratorFlavor flavorOf(MCreator m) {
+        return m.getGenerator().getGeneratorConfiguration().getGeneratorFlavor();
+    }
+
+    private static List<Toggle> toggles(GeneratorFlavor flavor, MCreator m) {
+        var dir = m.getWorkspaceFolder();
+        return switch (flavor) {
+            case NEOFORGE -> List.of(
+                    new Toggle(() -> AssetPlacement.startSync(dir), () -> AssetPlacement.stopSync(dir)),
+                    new Toggle(() -> FolderCreatorNeo.createStructure(dir)),
+                    new Toggle(() -> CopyFilesToAssetsFolderNeo.startSync(dir), () -> CopyFilesToAssetsFolderNeo.stopSync(dir)),
+                    new Toggle(() -> ResourceMenusNeo.setupMenu(m), () -> ResourceMenusNeo.removeMenu(m)),
+                    new Toggle(() -> WorkspaceMenuNeo.setupMenu(m), () -> WorkspaceMenuNeo.removeMenu(m)),
+                    new Toggle(() -> BackupNeo.setup(m), () -> BackupNeo.shutdown(m)));
+            case FORGE -> List.of(
+                    new Toggle(() -> {
+                        if (String.valueOf(m.getWorkspace().getMCreatorVersion()).startsWith(MCREATOR_2025_2)) {
+                            ForgeMixinsExtra.execute(dir.toPath());
+                        }
+                    }),
+                    new Toggle(() -> FolderCreatorForge.createStructure(dir)),
+                    new Toggle(() -> CopyFilesToAssetsFolderForge.startSync(dir), () -> CopyFilesToAssetsFolderForge.stopSync(dir)),
+                    new Toggle(() -> ResourceMenusForge.setupMenu(m), () -> ResourceMenusForge.removeMenu(m)),
+                    new Toggle(() -> WorkspaceMenuForge.setupMenu(m), () -> WorkspaceMenuForge.removeMenu(m)),
+                    new Toggle(() -> BackupForge.setup(m), () -> BackupForge.shutdown(m)));
+            default ->
+                    List.of(new Toggle(() -> PhotonLog.warn("Unknown or unsupported generator flavor: %s", flavor.name())));
+        };
+    }
+
+    private static void guard(String failure, Step step) {
+        try {
+            step.run();
+        } catch (Exception | LinkageError e) {
+            PhotonLog.error(failure, e);
         }
     }
 
-    private static boolean isPhotonDependency(MCreator mcreator) {
-        return mcreator.getWorkspace().getWorkspaceSettings().getMCreatorDependencies().contains("photon_plugin");
+    private interface Step {
+        void run() throws Exception;
     }
 
-    private static void info(String message) {
-        System.out.println("[Photon] " + message);
-    }
-
-    private static void warn(String message) {
-        System.out.println("[Photon] [WARN] " + message);
-    }
-
-    private static void error(String message, Throwable t) {
-        LOG.log(Level.SEVERE, "[Photon] " + message, t);
-    }
-
-    private void activateFlavor(MCreator mcreator) {
-        try {
-            Generator generator = mcreator.getGenerator();
-            GeneratorFlavor flavor = generator.getGeneratorConfiguration().getGeneratorFlavor();
-            File mcFolder = mcreator.getWorkspaceFolder();
-
-            info("Activating generator flavor: " + flavor.name());
-
-            if (flavor == GeneratorFlavor.NEOFORGE) {
-                AssetPlacement.startSync(mcFolder);
-                FolderCreatorNeo.createStructure(mcFolder);
-                CopyFilesToAssetsFolderNeo.startSync(mcFolder);
-                WorkspaceClassGeneratorNeo.generate(mcreator);
-                WorkspaceClassGenerationGuard.startWatching(mcreator, () -> WorkspaceClassGeneratorNeo.generate(mcreator));
-                ResourceMenusNeo.setupMenu(mcreator);
-                WorkspaceMenuNeo.setupMenu(mcreator);
-                BackupNeo.setup(mcreator);
-
-            } else if (flavor == GeneratorFlavor.FORGE) {
-                String version = String.valueOf(mcreator.getWorkspace().getMCreatorVersion());
-                if (version.startsWith("2025002")) {
-                    ForgeMixinsExtra.execute(mcFolder.toString());
-                }
-
-                WorkspaceClassGeneratorForge.generate(mcreator);
-                WorkspaceClassGenerationGuard.startWatching(mcreator, () -> WorkspaceClassGeneratorForge.generate(mcreator));
-                FolderCreatorForge.createStructure(mcFolder);
-                CopyFilesToAssetsFolderForge.startSync(mcFolder);
-                ResourceMenusForge.setupMenu(mcreator);
-                WorkspaceMenuForge.setupMenu(mcreator);
-                BackupForge.setup(mcreator);
-
-            } else {
-                warn("Unknown or unsupported generator flavor: " + flavor.name());
-            }
-        } catch (Throwable t) {
-            error("Failed to activate flavor configuration.", t);
-        }
-    }
-
-    private void deactivateFlavor(MCreator mcreator) {
-        File mcFolder = mcreator.getWorkspaceFolder();
-        try {
-            Generator generator = mcreator.getGenerator();
-            GeneratorFlavor flavor = generator.getGeneratorConfiguration().getGeneratorFlavor();
-            WorkspaceClassGenerationGuard.stopWatching(mcreator);
-            WorkspaceClassRemover.remove(mcreator);
-
-            info("Deactivating generator flavor: " + flavor.name());
-
-            if (flavor == GeneratorFlavor.NEOFORGE) {
-                AssetPlacement.stopSync(mcFolder);
-                CopyFilesToAssetsFolderNeo.stopSync(mcFolder);
-                ResourceMenusNeo.removeMenu(mcreator);
-                WorkspaceMenuNeo.removeMenu(mcreator);
-                BackupNeo.shutdown(mcreator);
-            } else if (flavor == GeneratorFlavor.FORGE) {
-                CopyFilesToAssetsFolderForge.stopSync(mcFolder);
-                ResourceMenusForge.removeMenu(mcreator);
-                WorkspaceMenuForge.removeMenu(mcreator);
-                BackupForge.shutdown(mcreator);
-            } else {
-                warn("Unknown or unsupported generator flavor during deactivation: " + flavor.name());
-            }
-        } catch (Throwable t) {
-            error("Failed to cleanly deactivate flavor configuration.", t);
-        } finally {
-            Log.releaseWorkspace(mcFolder);
+    private record Toggle(Step on, Step off) {
+        Toggle(Step on) {
+            this(on, () -> {
+            });
         }
     }
 }

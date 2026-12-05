@@ -1,6 +1,7 @@
 import groovy.json.JsonSlurper
 
 plugins {
+    id "idea"
     id "java"
 }
 
@@ -13,7 +14,18 @@ repositories {
 group = 'net.renan.photonplugin'
 version = new JsonSlurper().parse(file('src/main/resources/plugin.json'))['info']['version']
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+tasks.withType(JavaCompile).configureEach {
+    sourceCompatibility = '21'
+    targetCompatibility = '21'
+}
+
+project(':MCreator') { mcreatorProject ->
+    mcreatorProject.plugins.withId('idea') {
+        mcreatorProject.idea.project = rootProject.idea.project
+    }
+}
 
 configurations {
     implementation.extendsFrom export
@@ -21,8 +33,13 @@ configurations {
 
 evaluationDependsOn(':MCreator')
 
+def mcreatorProject = rootProject.project(':MCreator')
+
 dependencies {
-    implementation project(':MCreator')
+    implementation mcreatorProject.sourceSets.main.output
+    testImplementation platform('org.junit:junit-bom:5.12.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 afterEvaluate {
@@ -31,10 +48,15 @@ afterEvaluate {
     }
 }
 
+tasks.test {
+    useJUnitPlatform()
+    systemProperty 'log_directory', layout.buildDirectory.dir('test-runtime').get().asFile.absolutePath
+}
+
 tasks.jar {
     archiveFileName.set("renan_photon_plugin.zip")
     from {
-        configurations.export.collect { it.isDirectory('C:/Users/Renan/Desktop/') ? it : zipTree(it) }
+        configurations.export.collect { it.isDirectory() ? it : zipTree(it) }
     }
 }
 

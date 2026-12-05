@@ -1,0 +1,244 @@
+package net.renan.photonplugin.viewer.common.render;
+
+import net.renan.photonplugin.viewer.common.model.BlendMode;
+import net.renan.photonplugin.viewer.common.render.texture.TintedTexture;
+
+import java.awt.*;
+import java.awt.geom.AffineTransform;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+// CPU rasterizer and the reference the others are measured against. Backdrop, glow, fog and gizmos go through Java2D on
+// its own TYPE_INT_RGB frame; each textured triangle goes into a TriRaster.Job queue and is rasterized straight into
+// the frame's pixels (in horizontal bands, on several threads when the frame is heavy) before any other drawing on top.
+// At the end the frame is copied to the caller's Graphics2D.
+public final class SoftRasterizer implements Rasterizer {
+    // Queued area from which it is worth splitting the frame across threads (adjustable; 0 = whenever possible).
+    private static final int PARALLEL_MIN_AREA = Integer.getInteger("photonplugin.preview.raster.parallelMinArea", 150_000);
+    private static final int BAND_ROWS = 16;
+    private static final int MAX_QUEUED_JOBS = 1 << 14;
+    private static final int MAX_RASTER_WORKERS = 7;
+    private static final String RASTER_WORKERS_PROPERTY = "photonplugin.preview.raster.workers";
+    private static final Composite ADD = new FastComposite(FastComposite.Mode.ADD);
+    private static final Composite MULTIPLY = new FastComposite(FastComposite.Mode.MULTIPLY);
+    private static final Composite SOFT_ADD = new FastComposite(FastComposite.Mode.SOFT_ADD);
+    private static ThreadPoolExecutor rasterPool;
+
+    private final Map<BlendMode, TriRaster.Plan> plans = new HashMap<>();
+    private final TriRaster.Clip clip = new TriRaster.Clip();
+    private final List<TriRaster.Job> jobs = new ArrayList<>();
+    private final int rasterWorkers = defaultRasterWorkers();
+    private long jobArea;
+    private BufferedImage frame;
+    private int[] pixels;
+    private Graphics2D g2;
+    private float[] clipped;
+    private int width;
+    private int height;
+
+    private static int defaultRasterWorkers() {
+        int configured = Integer.getInteger(RASTER_WORKERS_PROPERTY, -1);
+        return configured >= 0 ? Math.min(configured, MAX_RASTER_WORKERS)
+                : Math.max(0, Math.min(MAX_RASTER_WORKERS, Runtime.getRuntime().availableProcessors() - 1));
+    }
+
+    private static synchronized ThreadPoolExecutor rasterPool() {
+        if (rasterPool == null) {
+            rasterPool = new ThreadPoolExecutor(MAX_RASTER_WORKERS, MAX_RASTER_WORKERS, 20, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(), Thread.ofPlatform().daemon().name("fx-viewer-raster-", 0).factory());
+            rasterPool.allowCoreThreadTimeOut(true);
+        }
+        return rasterPool;
+    }
+
+    @Override
+    public Graphics2D begin(int width, int height) {
+        abandon();
+        if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
+            frame = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            pixels = ((DataBufferInt) frame.getRaster().getDataBuffer()).getData();
+        }
+        this.width = width;
+        this.height = height;
+        g2 = frame.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        return g2;
+    }
+
+    @Override
+    public void add(SceneLighting.Glow ground) {
+        flush();
+        stretch(ground, ADD);
+    }
+
+    @Override
+    public void triangle(TintedTexture texture, float[] outline, AffineTransform placement, BlendMode blend) {
+        if (outline != clipped) {
+            clip.of(outline, width, height);
+            clipped = outline;
+        }
+        if (clip.n == 0) {
+            return;
+        }
+        TriRaster.Plan plan = blend.isStandardAlpha() ? null : plans.computeIfAbsent(blend, TriRaster.Plan::new);
+        TriRaster.Job job = TriRaster.tile(clip, placement, texture.tint(), texture.width(), texture.height(),
+                texture.blurred(), plan);
+        if (job != null) {
+            jobs.add(job);
+            jobArea += job.area;
+            if (jobs.size() >= MAX_QUEUED_JOBS) {
+                flush();
+            }
+        }
+    }
+
+    @Override
+    public void haze(SceneLighting.Haze haze) {
+        flush();
+        if (haze.transmittance() != null) {
+            stretch(haze.transmittance(), MULTIPLY);
+        }
+        if (haze.scatter() != null) {
+            stretch(haze.scatter(), SOFT_ADD);
+        }
+    }
+
+    @Override
+    public Graphics2D overlay() {
+        flush();
+        return g2;
+    }
+
+    @Override
+    public void present(Graphics2D out) {
+        flush();
+        g2.dispose();
+        g2 = null;
+        out.drawImage(frame, 0, 0, null);
+    }
+
+    private void abandon() {
+        jobs.clear();
+        jobArea = 0;
+        clipped = null;
+        if (g2 != null) {
+            g2.dispose();
+            g2 = null;
+        }
+    }
+
+    private void stretch(SceneLighting.Glow glow, Composite composite) {
+        BufferedImage img = new BufferedImage(glow.gw(), glow.gh(), BufferedImage.TYPE_INT_RGB);
+        img.setRGB(0, 0, glow.gw(), glow.gh(), glow.rgb(), 0, glow.gw());
+        Composite oldComposite = g2.getComposite();
+        Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        try {
+            g2.setComposite(composite);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(img, 0, 0, glow.gw() * glow.step(), glow.gh() * glow.step(), null);
+        } finally {
+            g2.setComposite(oldComposite);
+            if (oldInterp != null) {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
+            }
+        }
+    }
+
+    private void flush() {
+        if (jobs.isEmpty()) {
+            return;
+        }
+        try {
+            int bands = (height + BAND_ROWS - 1) / BAND_ROWS;
+            int extra = Math.min(rasterWorkers, bands - 1);
+            if (extra <= 0 || jobArea < PARALLEL_MIN_AREA) {
+                int[] row = new int[width];
+                for (TriRaster.Job job : jobs) {
+                    job.render(pixels, width, 0, height, row);
+                }
+            } else {
+                rasterInBands(bands, extra);
+            }
+        } finally {
+            jobs.clear();
+            jobArea = 0;
+        }
+    }
+
+    // The bands are independent (a pixel only depends on the jobs that cover it, in queue order): threads take the next
+    // free band and the result is identical to the serial one.
+    private void rasterInBands(int bands, int extra) {
+        int[] first = new int[bands + 1];
+        for (TriRaster.Job job : jobs) {
+            for (int b = job.minY() / BAND_ROWS, last = (job.maxY() - 1) / BAND_ROWS; b <= last; b++) {
+                first[b + 1]++;
+            }
+        }
+        for (int b = 0; b < bands; b++) {
+            first[b + 1] += first[b];
+        }
+        int[] order = new int[first[bands]];
+        int[] fill = Arrays.copyOf(first, bands);
+        for (int i = 0; i < jobs.size(); i++) {
+            TriRaster.Job job = jobs.get(i);
+            for (int b = job.minY() / BAND_ROWS, last = (job.maxY() - 1) / BAND_ROWS; b <= last; b++) {
+                order[fill[b]++] = i;
+            }
+        }
+        AtomicInteger next = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(bands);
+        int[] frameRows = pixels;
+        int w = width, h = height;
+        Runnable work = () -> {
+            int[] row = new int[w];
+            for (int b; (b = next.getAndIncrement()) < bands; ) {
+                try {
+                    int ya = b * BAND_ROWS, yz = Math.min(h, ya + BAND_ROWS);
+                    for (int k = first[b]; k < first[b + 1]; k++) {
+                        jobs.get(order[k]).render(frameRows, w, ya, yz, row);
+                    }
+                } catch (Throwable error) {
+                    failure.compareAndSet(null, error);
+                } finally {
+                    done.countDown();
+                }
+            }
+        };
+        try {
+            for (int i = 0; i < extra; i++) {
+                rasterPool().execute(work);
+            }
+        } catch (RuntimeException | OutOfMemoryError noWorker) {
+            // the calling thread takes over every band no worker picks up
+        }
+        work.run();
+        boolean interrupted = false;
+        while (done.getCount() > 0) {
+            try {
+                done.await();
+            } catch (InterruptedException stopRequested) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        Throwable error = failure.get();
+        if (error instanceof RuntimeException runtime) {
+            throw runtime;
+        } else if (error instanceof Error fatal) {
+            throw fatal;
+        } else if (error != null) {
+            throw new IllegalStateException(error);
+        }
+    }
+}

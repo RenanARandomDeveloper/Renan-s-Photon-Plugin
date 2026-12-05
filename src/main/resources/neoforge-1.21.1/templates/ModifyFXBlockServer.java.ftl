@@ -1,28 +1,19 @@
 package ${package}.photon_plugin;
 
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.PacketDistributor;
-import org.slf4j.Logger;
+import net.minecraft.world.level.LevelAccessor;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 
 public final class ModifyFXBlockServer {
-
-    private static final Logger LOGGER = LogUtils.getLogger();
 
     private ModifyFXBlockServer() {
     }
 
-    private static ResourceLocation resolveEffectLocation(String name) {
-        if (name == null || name.isEmpty()) return null;
-        return name.indexOf(':') >= 0 ? ResourceLocation.tryParse(name) : ResourceLocation.tryParse("photon:" + name);
-    }
-
     public static ModifyBuilder modify(BlockPos pos) {
-        return new ModifyBuilder(pos != null ? List.of(pos) : null);
+        return new ModifyBuilder(PhotonFx.listOf(PhotonFx.immutable(pos)));
     }
 
     public static ModifyBuilder modify(double x, double y, double z) {
@@ -30,108 +21,33 @@ public final class ModifyFXBlockServer {
     }
 
     public static ModifyBuilder modify(List<BlockPos> positions) {
-        return new ModifyBuilder(positions);
+        return new ModifyBuilder(PhotonFx.immutableAll(positions));
     }
 
-    public static class ModifyBuilder {
+    public static final class ModifyBuilder extends PhotonFx.Transform<ModifyBuilder> {
         private final List<BlockPos> positions;
-        private String effectName;
-        private Double offsetX, offsetY, offsetZ;
-        private Double rotationX, rotationY, rotationZ;
-        private Double scaleX, scaleY, scaleZ;
+        private LevelAccessor level;
 
-        protected ModifyBuilder(List<BlockPos> positions) {
+        private ModifyBuilder(List<BlockPos> positions) {
             this.positions = positions;
         }
 
-        public ModifyBuilder name(String name) {
-            this.effectName = name;
-            return this;
-        }
-
-        public ModifyBuilder offset(double x, double y, double z) {
-            this.offsetX = x;
-            this.offsetY = y;
-            this.offsetZ = z;
-            return this;
-        }
-
-        public ModifyBuilder rotation(double x, double y, double z) {
-            this.rotationX = x;
-            this.rotationY = y;
-            this.rotationZ = z;
-            return this;
-        }
-
-        public ModifyBuilder scale(double x, double y, double z) {
-            this.scaleX = Math.max(0, x);
-            this.scaleY = Math.max(0, y);
-            this.scaleZ = Math.max(0, z);
+        public ModifyBuilder level(LevelAccessor level) {
+            this.level = level;
             return this;
         }
 
         public void send() {
-            try {
-                if (this.positions == null || this.positions.isEmpty()) {
-                    LOGGER.warn("[ModifyFXBlockServer] No valid positions provided for effect modification{}.", describeEffect());
-                    return;
-                }
-
-                if (this.offsetX == null && this.rotationX == null && this.scaleX == null) {
-                    LOGGER.warn("[ModifyFXBlockServer] No characteristic (offset/rotation/scale) was set to modify{}.", describeEffect());
-                    return;
-                }
-
-                List<BlockPos> sanitizedPositions = new ArrayList<>();
-                for (BlockPos pos : this.positions) {
-                    if (pos != null) sanitizedPositions.add(pos);
-                }
-
-                if (sanitizedPositions.isEmpty()) {
-                    LOGGER.warn("[ModifyFXBlockServer] All provided positions were null for effect modification{}.", describeEffect());
-                    return;
-                }
-
-                if (this.effectName != null && !this.effectName.isEmpty()) {
-                    ResourceLocation targetLocation = resolveEffectLocation(this.effectName);
-                    if (targetLocation == null) {
-                        LOGGER.warn("[ModifyFXBlockServer] Invalid effect name '{}' could not be parsed into a ResourceLocation.", this.effectName);
-                        return;
-                    }
-                }
-
-                ServerEffectScheduler.queueServerWork(1, () -> {
-                    try {
-                        var packet = new ModifyBlockEffectPacket();
-                        packet.setPositions(sanitizedPositions);
-
-                        if (this.effectName != null && !this.effectName.isEmpty()) {
-                            packet.setName(this.effectName);
-                        }
-                        if (this.offsetX != null) {
-                            packet.setOffset(this.offsetX, this.offsetY, this.offsetZ);
-                        }
-                        if (this.rotationX != null) {
-                            packet.setRotation(this.rotationX, this.rotationY, this.rotationZ);
-                        }
-                        if (this.scaleX != null) {
-                            packet.setScale(this.scaleX, this.scaleY, this.scaleZ);
-                        }
-
-                        PacketDistributor.sendToAllPlayers(packet);
-                    } catch (Exception e) {
-                        LOGGER.error("[ModifyFXBlockServer] Critical error while sending modify packet{}: {}", describeEffect(), e.getMessage(), e);
-                    }
-                });
-            } catch (Exception e) {
-                LOGGER.error("[ModifyFXBlockServer] Failed to send modify packet{}. Cause: {}", describeEffect(), e.getMessage(), e);
+            var patch = patch(!positions.isEmpty());
+            if (patch == null) return;
+            if (PhotonFx.serverLevel(level) == null) {
+                ServerEffectScheduler.broadcast(PhotonFx.SYNC_DELAY, new ModifyBlockEffectPacket(positions, patch));
+                return;
             }
-        }
-
-        private String describeEffect() {
-            return (this.effectName != null && !this.effectName.isEmpty())
-                    ? " for effect '" + this.effectName + "'"
-                    : " (all effects)";
+            positions.stream()
+                    .collect(Collectors.groupingBy(PhotonFx::chunk, LinkedHashMap::new, Collectors.toList()))
+                    .forEach((chunk, inChunk) ->
+                            ServerEffectScheduler.broadcast(PhotonFx.SYNC_DELAY, level, chunk, new ModifyBlockEffectPacket(inChunk, patch)));
         }
     }
 }

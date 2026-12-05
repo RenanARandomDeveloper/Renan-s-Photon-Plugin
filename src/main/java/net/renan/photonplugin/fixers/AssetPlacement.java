@@ -1,7 +1,8 @@
 package net.renan.photonplugin.fixers;
 
-import net.renan.photonplugin.WatchService;
-import net.renan.photonplugin.log.Log;
+import net.renan.photonplugin.io.PhotonLog;
+import net.renan.photonplugin.io.PhotonWatchService;
+import net.renan.photonplugin.io.PhotonWatchService.ChangeKind;
 
 import java.io.File;
 import java.io.IOException;
@@ -9,496 +10,346 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Predicate;
 
-public class AssetPlacement {
-    private static final Map<String, AssetPlacement> INSTANCES = new ConcurrentHashMap<>();
-    private static final Object LIFECYCLE_LOCK = new Object();
-    private static final String ASSETS_RELATIVE_PATH = "run/ldlib2/assets";
-    private static final String FXPACKS_RELATIVE_PATH = "run/photon/fxpacks";
-    private static final String FX_PROJECTS_TARGET_RELATIVE_PATH = "fx_projects";
-    private static final String FX_TARGET_RELATIVE_PATH = "photon/fx";
-    private static final String TEXTURES_TARGET_RELATIVE_PATH = "ldlib2/textures";
-    private static final String RESOURCES_TARGET_RELATIVE_PATH = "ldlib2/resources";
-    private static final String MODELS_TARGET_RELATIVE_PATH = "ldlib2/models";
-    private static final String SHADERS_RELATIVE_PATH = "ldlib2/shaders/core";
-    private static final String JSON_EXTENSION = "json";
+public final class AssetPlacement {
+    private static final Map<Path, AssetPlacement> INSTANCES = new ConcurrentHashMap<>();
+    private static final Set<String> OS_JUNK = Set.of(".ds_store", "thumbs.db", "desktop.ini");
 
     private static final long DEBOUNCE_MS = 400;
-    private static final long RETRY_BASE_DELAY_MS = 500;
+    private static final long RETRY_BASE_MS = 500;
+    private static final long WATCHDOG_MS = 30_000;
+    private static final long STOP_AWAIT_MS = 2_000;
     private static final int MAX_ATTEMPTS = 6;
-    private static final int MAX_CONFLICT_SUFFIX = 10_000;
-    private static final long STOP_AWAIT_MS = 2000;
-    private final File workspaceRoot;
-    private final WatchService watchService = new WatchService();
+    private static final int MAX_SUFFIX = 10_000;
+
     private final Path assetsRoot;
-    private final Path fxProjectsDir;
-    private final Path fxDir;
     private final Path fxpacksDir;
-    private final Path texturesDir;
-    private final Path resourcesDir;
-    private final Path modelsDir;
     private final Path shadersDir;
-    private final Map<String, Rule> rulesByExtension;
+    private final List<Path> watchRoots;
+    // "flat" folders (nested=false): files go directly inside them, no subfolders
     private final List<Path> flatDirs;
+    private final List<Rule> rules;
+    private final PhotonWatchService watchService = new PhotonWatchService();
     private final ScheduledThreadPoolExecutor executor;
-    private final Map<TaskKey, ScheduledFuture<?>> pending = new ConcurrentHashMap<>();
+    private final Map<Path, ScheduledFuture<?>> pending = new ConcurrentHashMap<>(); // at most one scheduled task per path
     private volatile boolean stopped;
 
-    private AssetPlacement(File workspaceRoot) {
-        this.workspaceRoot = workspaceRoot;
-
-        Path root = workspaceRoot.toPath().toAbsolutePath().normalize();
-        this.assetsRoot = root.resolve(ASSETS_RELATIVE_PATH);
-        this.fxpacksDir = root.resolve(FXPACKS_RELATIVE_PATH);
-        this.fxProjectsDir = assetsRoot.resolve(FX_PROJECTS_TARGET_RELATIVE_PATH);
-        this.fxDir = assetsRoot.resolve(FX_TARGET_RELATIVE_PATH);
-        this.texturesDir = assetsRoot.resolve(TEXTURES_TARGET_RELATIVE_PATH);
-        this.resourcesDir = assetsRoot.resolve(RESOURCES_TARGET_RELATIVE_PATH);
-        this.modelsDir = assetsRoot.resolve(MODELS_TARGET_RELATIVE_PATH);
-        this.shadersDir = assetsRoot.resolve(SHADERS_RELATIVE_PATH);
-        this.flatDirs = List.of(fxDir, fxpacksDir);
-
-        Map<String, Rule> rules = new HashMap<>();
-        rules.put("fx", new Rule("effect (.fx)", fxDir, false));
-        rules.put("fxproj", new Rule("effect project (.fxproj)", fxProjectsDir, true));
-        rules.put("fxpack", new Rule("effect pack (.fxpack)", fxpacksDir, false));
-        rules.put("png", new Rule("texture (.png)", texturesDir, true));
-        rules.put("nbt", new Rule("resource (.nbt)", resourcesDir, true));
-        rules.put("obj", new Rule("model (.obj)", modelsDir, true));
-        rules.put("mtl", new Rule("model material (.mtl)", modelsDir, true));
-        rules.put("glb", new Rule("model (.glb)", modelsDir, true));
-        rules.put("gltf", new Rule("model (.gltf)", modelsDir, true));
-        rules.put(JSON_EXTENSION, new Rule("model (.json)", modelsDir, true));
-        this.rulesByExtension = Map.copyOf(rules);
-
-        ScheduledThreadPoolExecutor ex = new ScheduledThreadPoolExecutor(1, task -> {
-            Thread thread = new Thread(task, "Photon-AssetPlacement-" + workspaceRoot.getName());
-            thread.setDaemon(true);
-            return thread;
-        });
-        ex.setRemoveOnCancelPolicy(true);
-        ex.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-        this.executor = ex;
+    private AssetPlacement(Path root) {
+        this.assetsRoot = root.resolve("run/ldlib2/assets");
+        this.fxpacksDir = root.resolve("run/photon/fxpacks");
+        this.shadersDir = assetsRoot.resolve("ldlib2/shaders/core");
+        this.watchRoots = List.of(assetsRoot, fxpacksDir);
+        this.rules = List.of(
+                new Rule(assetsRoot.resolve("photon/fx"), false, Set.of("fx")),
+                new Rule(assetsRoot.resolve("fx_projects"), true, Set.of("fxproj")),
+                new Rule(fxpacksDir, false, Set.of("fxpack")),
+                new Rule(assetsRoot.resolve("ldlib2/textures"), true, Set.of("png")),
+                new Rule(assetsRoot.resolve("ldlib2/resources"), true, Set.of("nbt")),
+                new Rule(assetsRoot.resolve("ldlib2/models"), true, Set.of("obj", "mtl", "glb", "gltf", "json")));
+        this.flatDirs = rules.stream().filter(r -> !r.nested()).map(Rule::dir).toList();
+        this.executor = new ScheduledThreadPoolExecutor(1,
+                Thread.ofPlatform().name("Photon-AssetPlacement-" + root.getFileName()).daemon().factory());
+        executor.setRemoveOnCancelPolicy(true); // debounce cancels a lot, so don't leave dead tasks sitting in the queue
     }
 
-    private static String instanceKey(File workspaceRoot) {
-        try {
-            return workspaceRoot.getCanonicalPath();
-        } catch (IOException e) {
-            return workspaceRoot.getAbsolutePath();
-        }
-    }
-
+    // one instance per workspace (keyed by real path); does nothing if one is already running
     public static void startSync(File workspaceRoot) {
         if (workspaceRoot == null) {
-            Log.error("Cannot start AssetPlacement: workspaceRoot is null.");
+            PhotonLog.error("Cannot start AssetPlacement: workspaceRoot is null.");
             return;
         }
-
-        String key = instanceKey(workspaceRoot);
-        synchronized (LIFECYCLE_LOCK) {
-            AssetPlacement previous = INSTANCES.remove(key);
-            if (previous != null) {
-                previous.stop();
-            }
-
-            AssetPlacement instance = new AssetPlacement(workspaceRoot);
-            if (instance.start()) {
-                INSTANCES.put(key, instance);
-            }
-        }
+        INSTANCES.compute(realPath(workspaceRoot), (root, current) -> {
+            if (current != null && current.watchService.isRunning()) return current;
+            if (current != null) current.stop(); // watcher died, so drop the old instance
+            AssetPlacement fresh = new AssetPlacement(root);
+            return fresh.start() ? fresh : null; // null: start() failed (and already cleaned up), so nothing gets registered
+        });
     }
 
     public static void stopSync(File workspaceRoot) {
-        if (workspaceRoot == null) {
-            return;
+        if (workspaceRoot != null && INSTANCES.remove(realPath(workspaceRoot)) instanceof AssetPlacement removed) {
+            removed.stop();
         }
-        synchronized (LIFECYCLE_LOCK) {
-            AssetPlacement instance = INSTANCES.remove(instanceKey(workspaceRoot));
-            if (instance != null) {
-                instance.stop();
-            }
+    }
+
+    // resolves links so the same workspace reached through different paths still maps to one instance
+    private static Path realPath(File file) {
+        Path path = file.toPath().toAbsolutePath().normalize();
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path;
         }
     }
 
     private static String extensionOf(Path file) {
-        Path name = file.getFileName();
-        if (name == null) {
-            return "";
-        }
-        String text = name.toString();
-        int dot = text.lastIndexOf('.');
-        if (dot < 0 || dot == text.length() - 1) {
-            return "";
-        }
-        return text.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String name = Objects.toString(file.getFileName(), "");
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
-    private static long retryDelayMs(int attempt) {
-        return RETRY_BASE_DELAY_MS << attempt;
+    // Recognizes OS metadata files (Finder, Explorer, AppleDouble) so they do not prevent empty subfolders from being removed.
+    private static boolean isOsJunk(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return OS_JUNK.contains(name) || name.startsWith("._");
     }
 
+    // on a name collision, uses name_1.ext, name_2.ext, ...; returns where the file ended up
+    private static Path moveWithoutOverwrite(Path source, Path targetDir) throws IOException {
+        Files.createDirectories(targetDir);
+        String name = source.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+
+        for (int n = 0; n <= MAX_SUFFIX; n++) {
+            try {
+                return Files.move(source, targetDir.resolve(n == 0 ? name : base + '_' + n + ext));
+            } catch (FileAlreadyExistsException taken) {
+                // name taken, so try the next suffix (no REPLACE_EXISTING, we never overwrite anything)
+            }
+        }
+        throw new FileAlreadyExistsException(source.toString(), null, "no free name found in " + targetDir);
+    }
+
+    // a real directory; symlinks and junctions don't count
+    private static boolean isPlainDirectory(Path path) {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attrs.isDirectory() && !attrs.isOther();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    // collects failures: the first one is the main cause, the rest get attached as suppressed
     private static IOException merge(IOException current, IOException next) {
-        if (current == null) {
-            return next;
-        }
+        if (current == null) return next;
         current.addSuppressed(next);
         return current;
     }
 
     private boolean start() {
-        Log.info("Initializing AssetPlacement WatchService...");
-
         try {
-            Files.createDirectories(fxProjectsDir);
-            Files.createDirectories(fxDir);
-            Files.createDirectories(fxpacksDir);
-            Files.createDirectories(texturesDir);
-            Files.createDirectories(resourcesDir);
-            Files.createDirectories(modelsDir);
-        } catch (IOException e) {
-            Log.error("Failed to create target directories for AssetPlacement.", e);
-            stop();
+            for (Rule rule : rules) Files.createDirectories(rule.dir());
+            watch();
+            executor.scheduleWithFixedDelay(this::ensureWatching, WATCHDOG_MS, WATCHDOG_MS, TimeUnit.MILLISECONDS);
+            PhotonLog.info("AssetPlacement is watching: %s and %s", assetsRoot, fxpacksDir);
+            return true;
+        } catch (IOException | RuntimeException | LinkageError e) {
+            PhotonLog.error("Failed to start AssetPlacement for: " + assetsRoot, e);
+            stop(); // any startup failure undoes everything, so we don't leave an orphaned watcher behind
             return false;
         }
+    }
 
-        Log.info("Registering file tree observers for: %s and %s", assetsRoot, fxpacksDir);
+    // (re)starts the watcher and schedules the initial/catch-up scan (delayed, since the watcher registers folders asynchronously)
+    private void watch() {
+        watchService.start(watchRoots, this::isIgnored, this::onWatchEvent);
+        watchRoots.forEach(this::debounce);
+    }
+
+    // watchdog: if the watcher thread died, restart it and catch up on anything that may have been missed
+    private void ensureWatching() {
+        if (stopped || watchService.isRunning()) return;
         try {
-            watchService.start(List.of(assetsRoot, fxpacksDir), path -> false, this::onWatchEvent);
-        } catch (RuntimeException e) {
-            Log.error("Failed to start the AssetPlacement watcher.", e);
-            stop();
-            return false;
+            PhotonLog.warn("Photon watcher is not running; restarting.");
+            watch();
+            if (stopped) watchService.stop(); // stop() ran concurrently, so don't leave an orphaned watcher behind
+        } catch (RuntimeException | LinkageError e) {
+            PhotonLog.error("Failed to restart AssetPlacement watcher.", e); // don't rethrow: the FutureTask would cancel the watchdog
         }
-
-        Log.info("Performing initial scan and correction of misplaced assets in: %s and %s", assetsRoot, fxpacksDir);
-        schedule(Action.RESCAN, assetsRoot, 0, 0);
-        schedule(Action.RESCAN, fxpacksDir, 0, 0);
-
-        Log.info("AssetPlacement background sync is actively watching for changes.");
-        return true;
     }
 
     private void stop() {
         stopped = true;
-        watchService.stop();
+        watchService.stop(); // stop the event source first, then the consumer
         executor.shutdownNow();
         try {
             if (!executor.awaitTermination(STOP_AWAIT_MS, TimeUnit.MILLISECONDS)) {
-                Log.warn("AssetPlacement worker did not terminate within the expected time.");
+                PhotonLog.warn("AssetPlacement worker did not terminate within the expected time.");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         pending.clear();
-        Log.info("AssetPlacement watcher stopped.");
+        PhotonLog.info("AssetPlacement watcher stopped.");
     }
 
+    // watcher exclusion filter (cheap, no I/O); also used during scans
+    private boolean isIgnored(Path path) {
+        Path name = path.getFileName();
+        return (name != null && name.toString().startsWith(".")) // .git, editor swap files, etc.
+                || path.startsWith(shadersDir);
+    }
+
+    // rule for this file based on its extension; null if it's ignored or not a known asset
     private Rule ruleFor(Path file) {
-        String extension = extensionOf(file);
-        if (JSON_EXTENSION.equals(extension) && file.startsWith(shadersDir)) {
-            return null;
-        }
-        return rulesByExtension.get(extension);
+        if (isIgnored(file)) return null;
+        String ext = extensionOf(file);
+        return rules.stream().filter(r -> r.exts().contains(ext)).findFirst().orElse(null);
     }
 
-    private boolean isDirectFlatChildFolder(Path dir) {
-        Path parent = dir.getParent();
-        return parent != null && flatDirs.contains(parent);
-    }
-
-    private Path illegalFlatFolderOf(Path path, boolean knownFileType) {
-        for (Path flatDir : flatDirs) {
-            if (!path.startsWith(flatDir) || path.equals(flatDir)) {
-                continue;
+    // if path is inside a flat folder, returns the top-level subfolder that needs flattening;
+    // null for files sitting directly in the flat folder or outside all of them
+    private Path illegalFolderOf(Path path) {
+        for (Path flat : flatDirs) {
+            if (path.startsWith(flat) && !path.equals(flat)) {
+                Path top = flat.resolve(flat.relativize(path).getName(0));
+                return !top.equals(path) || isPlainDirectory(path) ? top : null;
             }
-
-            Path top = flatDir.resolve(flatDir.relativize(path).getName(0));
-            if (!top.equals(path)) {
-                return top;
-            }
-
-            if (knownFileType || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                return null;
-            }
-            return path;
         }
         return null;
     }
 
-    private void onWatchEvent(Path watchedDir, Path changed, WatchService.ChangeKind kind) {
-        if (stopped || changed == null) {
-            return;
-        }
-        Log.bindWorkspace(workspaceRoot);
-
-        switch (kind) {
-            case OVERFLOW -> {
-                Log.warn("File system events overflowed under '%s'. Scheduling a rescan.", changed);
-                schedule(Action.RESCAN, changed, DEBOUNCE_MS, 0);
-            }
-            case CREATE, MODIFY -> onPathChanged(changed);
-            case DELETE -> {
-            }
-        }
+    private void onWatchEvent(Path watchedDir, Path changed, ChangeKind kind) {
+        if (stopped || kind == ChangeKind.DELETE) return; // we only move things, never delete
+        // OVERFLOW: the watcher already resyncs the folder; scanning the root is a safety net (debounce collapses duplicates)
+        if (kind == ChangeKind.OVERFLOW) watchRoots.stream().filter(changed::startsWith).forEach(this::debounce);
+        else classify(changed);
     }
 
-    private void onPathChanged(Path changed) {
-        Rule rule = ruleFor(changed);
-
-        Path illegalFolder = illegalFlatFolderOf(changed, rule != null);
-        if (illegalFolder != null) {
-            schedule(Action.FX_FOLDER, illegalFolder, DEBOUNCE_MS, 0);
-            return;
+    // schedules the fix; returns whether the scan should go deeper into this path (not ignored, not an illegal folder)
+    private boolean classify(Path path) {
+        if (isIgnored(path)) return false;
+        if (illegalFolderOf(path) instanceof Path illegal) {
+            debounce(illegal);
+            return false;
         }
-
-        if (rule != null && !rule.isInPlace(changed)) {
-            schedule(Action.FILE, changed, DEBOUNCE_MS, 0);
-        }
+        if (ruleFor(path) instanceof Rule rule && !rule.inPlace(path)) debounce(path);
+        return true;
     }
 
-    private void schedule(Action action, Path path, long delayMs, int attempt) {
-        if (stopped) {
-            return;
-        }
+    private void debounce(Path path) {
+        schedule(path, DEBOUNCE_MS, 0, true);
+    }
 
-        TaskKey key = new TaskKey(action, path);
+    private void schedule(Path path, long delayMs, int attempt, boolean replace) {
+        if (stopped) return;
         try {
-            pending.compute(key, (k, previous) -> {
-                if (previous != null) {
-                    previous.cancel(false);
-                }
-                return executor.schedule(() -> runTask(k, attempt), delayMs, TimeUnit.MILLISECONDS);
+            pending.compute(path, (key, old) -> {
+                if (old != null && !replace) return old;
+                ScheduledFuture<?> next = executor.schedule(() -> run(key, attempt), delayMs, TimeUnit.MILLISECONDS);
+                // cancel the old one only after the new one is scheduled: if schedule() fails, the old one stays
+                if (old != null) old.cancel(false);
+                return next;
             });
         } catch (RejectedExecutionException e) {
-            Log.warn("Failed to schedule AssetPlacement task for '%s'. Executor may be shutting down.", path);
+            if (!stopped) PhotonLog.warn("Could not schedule AssetPlacement task for '%s'.", path);
         }
     }
 
-    private void runTask(TaskKey key, int attempt) {
-        pending.remove(key);
-        if (stopped) {
-            return;
-        }
-        Log.bindWorkspace(workspaceRoot);
-        execute(key, attempt);
-    }
-
-    private void execute(TaskKey key, int attempt) {
+    // what to do depends on what the path is NOW: watched root -> scan; illegal folder -> flatten; otherwise -> move
+    private void run(Path path, int attempt) {
+        if (pending.remove(path) == null || stopped) return; // replaced by a newer scheduled task
         try {
-            switch (key.action()) {
-                case FILE -> correctFile(key.path());
-                case FX_FOLDER -> cleanupIllegalFxFolder(key.path());
-                case RESCAN -> scan(key.path());
-            }
+            if (watchRoots.contains(path)) walk(path, this::classify);
+            else if (illegalFolderOf(path) != null) flatten(path);
+            else moveIfMisplaced(path);
         } catch (IOException e) {
-            retryOrGiveUp(key, attempt, e);
-        } catch (RuntimeException e) {
-            Log.warn("Unexpected error while correcting asset placement for: %s", key.path());
-            Log.error("Unexpected error in AssetPlacement task.", e);
+            retry(path, attempt, e);
+        } catch (RuntimeException | LinkageError e) { // FutureTask would swallow the Error silently
+            PhotonLog.error("Unexpected error in AssetPlacement task for: " + path, e);
         }
     }
 
-    private void retryOrGiveUp(TaskKey key, int attempt, IOException cause) {
-        if (cause instanceof NoSuchFileException) {
+    // exponential backoff; only retries I/O failures (e.g. file still being written or locked by another process)
+    private void retry(Path path, int attempt, IOException cause) {
+        if (cause instanceof NoSuchFileException) return; // file vanished along the way, nothing to fix
+        if (attempt + 1 >= MAX_ATTEMPTS) {
+            PhotonLog.error("Giving up on '" + path + "' after " + MAX_ATTEMPTS + " attempts.", cause);
             return;
         }
-
-        int next = attempt + 1;
-        if (next >= MAX_ATTEMPTS) {
-            Log.warn("Giving up on correcting '%s' after %d attempts.", key.path(), MAX_ATTEMPTS);
-            Log.error("Last error while correcting asset placement.", cause);
-            return;
-        }
-
-        long delay = retryDelayMs(attempt);
-        Log.warn("Could not correct '%s' (%s). Retrying in %d ms (%d/%d).",
-                key.path(), cause.getMessage(), delay, next, MAX_ATTEMPTS - 1);
-
-        if (!pending.containsKey(key)) {
-            schedule(key.action(), key.path(), delay, next);
-        }
+        long delay = RETRY_BASE_MS << attempt; // 500, 1000, 2000, 4000, 8000
+        PhotonLog.warn("Could not correct '%s' (%s). Retrying in %d ms (%d/%d).", path, cause, delay, attempt + 1, MAX_ATTEMPTS - 1);
+        schedule(path, delay, attempt + 1, false);
     }
 
-    private void scan(Path start) throws IOException {
-        if (stopped || !Files.isDirectory(start)) {
-            return;
-        }
-
-        List<Path> misplaced = new ArrayList<>();
-        List<Path> illegalFolders = new ArrayList<>();
-
+    // visit gets every entry; for directories, the return value says whether to go deeper (links are never followed)
+    private void walk(Path start, Predicate<Path> visit) throws IOException {
         Files.walkFileTree(start, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (stopped) {
-                    return FileVisitResult.TERMINATE;
-                }
-                if (isDirectFlatChildFolder(dir)) {
-                    illegalFolders.add(dir);
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return FileVisitResult.CONTINUE;
+                boolean descend = visit.test(dir);
+                if (stopped) return FileVisitResult.TERMINATE;
+                boolean junction = attrs.isOther() && !dir.equals(start); // never go into links
+                return descend && !junction ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
             }
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (stopped) {
-                    return FileVisitResult.TERMINATE;
-                }
-                if (attrs.isRegularFile()) {
-                    Rule rule = ruleFor(file);
-                    if (rule != null && !rule.isInPlace(file)) {
-                        misplaced.add(file);
-                    }
-                }
-                return FileVisitResult.CONTINUE;
+                visit.test(file);
+                return stopped ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                Log.warn("Failed to access file during directory correction scan: %s. Reason: %s", file, exc.getMessage());
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                if (!(e instanceof NoSuchFileException)) PhotonLog.warn("Skipping '%s' while walking: %s", file, e);
+                return FileVisitResult.CONTINUE; // files vanishing mid-scan is normal in a live folder
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException e) {
                 return FileVisitResult.CONTINUE;
             }
         });
-
-        for (Path file : misplaced) {
-            if (stopped) {
-                return;
-            }
-            execute(new TaskKey(Action.FILE, file), 0);
-        }
-        for (Path folder : illegalFolders) {
-            if (stopped) {
-                return;
-            }
-            execute(new TaskKey(Action.FX_FOLDER, folder), 0);
-        }
     }
 
-    private void correctFile(Path file) throws IOException {
-        Rule rule = ruleFor(file);
-        if (rule == null || rule.isInPlace(file)) {
-            return;
-        }
-        if (!Files.isRegularFile(file)) {
-            return;
-        }
-
-        Log.info("Misplaced %s file detected: %s", rule.label(), file);
-        Path target = moveWithoutOverwrite(file, rule.targetDir());
-        Log.info("Corrected asset location: %s -> %s", file, target);
+    // keeps a link inside the root from pointing the file outside of it
+    private boolean isConfined(Path file) throws IOException {
+        return file.toRealPath().startsWith((file.startsWith(fxpacksDir) ? fxpacksDir : assetsRoot).toRealPath());
     }
 
-    private Path moveWithoutOverwrite(Path source, Path targetDir) throws IOException {
-        Files.createDirectories(targetDir);
-
-        String fileName = source.getFileName().toString();
-        String baseName = fileName;
-        String extension = "";
-        int dot = fileName.lastIndexOf('.');
-        if (dot > 0) {
-            baseName = fileName.substring(0, dot);
-            extension = fileName.substring(dot);
+    // returns true if the file is a recognized asset (already in place or just moved)
+    private boolean moveIfMisplaced(Path file) throws IOException {
+        // NOFOLLOW_LINKS: symlinks are never moved, and we only touch what's really inside the watched roots
+        if (!(ruleFor(file) instanceof Rule rule) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !isConfined(file)) {
+            return false;
         }
-
-        for (int suffix = 0; suffix <= MAX_CONFLICT_SUFFIX; suffix++) {
-            Path target = suffix == 0
-                    ? targetDir.resolve(fileName)
-                    : targetDir.resolve(baseName + "_" + suffix + extension);
-            try {
-                Files.move(source, target);
-                if (suffix > 0) {
-                    Log.info("File collision. Renamed duplicate file '%s' to '%s'", fileName, target.getFileName());
-                }
-                return target;
-            } catch (FileAlreadyExistsException ignored) {
-            }
+        if (!rule.inPlace(file)) {
+            PhotonLog.info("Corrected asset location: %s -> %s", file, moveWithoutOverwrite(file, rule.dir()));
         }
-        throw new FileAlreadyExistsException(source.toString(), null,
-                "no free name found in " + targetDir + " after " + MAX_CONFLICT_SUFFIX + " attempts");
+        return true;
     }
 
-    private void cleanupIllegalFxFolder(Path folder) throws IOException {
-        if (stopped || !Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
-            return;
-        }
+    // moves the subfolder's assets into the flat folder and removes the subfolder; if an unknown file is left over, the subfolder stays
+    private void flatten(Path folder) throws IOException {
+        if (stopped || !isPlainDirectory(folder)) return;
+        PhotonLog.warn("Illegal subfolder inside a flat directory: %s. Moving its assets out and removing it.", folder);
 
-        Log.warn("Illegal subfolder detected inside a flat directory ('fx' or 'fxpacks'): %s. Moving its files out and removing it.", folder);
-
-        List<Path> files = new ArrayList<>();
-        List<Path> directoriesBottomUp = new ArrayList<>();
-
-        Files.walkFileTree(folder, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (attrs.isRegularFile()) {
-                    files.add(file);
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                Log.warn("Failed to access file while cleaning up illegal subfolder: %s. Reason: %s", file, exc.getMessage());
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException exc) {
-                directoriesBottomUp.add(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
+        List<Path> entries = new ArrayList<>();
+        walk(folder, entries::add);
 
         IOException failure = null;
-
-        for (Path file : files) {
+        boolean kept = false;
+        for (Path entry : entries.reversed()) { // children before parents
             try {
-                correctFile(file);
-            } catch (IOException e) {
-                failure = merge(failure, e);
-            }
-        }
-
-        boolean keptSomething = false;
-        for (Path dir : directoriesBottomUp) {
-            try {
-                Files.delete(dir);
+                // only removes empty folders or OS junk, never real content
+                if (isPlainDirectory(entry) || isOsJunk(entry)) Files.delete(entry);
+                else kept |= !moveIfMisplaced(entry);
             } catch (DirectoryNotEmptyException e) {
-                keptSomething = true;
+                // if nothing was kept, the folder really is empty and the OS just hasn't released it yet (e.g. Windows), so try again
+                if (!kept) failure = merge(failure, e);
             } catch (NoSuchFileException ignored) {
+                // already removed
             } catch (IOException e) {
                 failure = merge(failure, e);
             }
         }
 
-        if (keptSomething) {
-            Log.warn("Subfolder '%s' still contains files that are not recognised assets, so it was kept.", folder);
-        } else if (failure == null) {
-            Log.info("Removed illegal subfolder: %s", folder);
-        }
-
-        if (failure != null) {
-            throw failure;
+        if (failure != null) throw failure;
+        if (kept) {
+            PhotonLog.warn("Subfolder '%s' still contains files that are not recognised assets, so it was kept.", folder);
+        } else {
+            PhotonLog.info("Removed illegal subfolder: %s", folder);
         }
     }
 
-    private enum Action {
-        FILE,
-        FX_FOLDER,
-        RESCAN
-    }
-
-    private record TaskKey(Action action, Path path) {
-    }
-
-    private record Rule(String label, Path targetDir, boolean nestedAllowed) {
-        boolean isInPlace(Path file) {
-            if (nestedAllowed) {
-                return file.startsWith(targetDir);
-            }
-            return targetDir.equals(file.getParent());
+    // dir: where files with these extensions go; nested: allows subfolders inside dir
+    private record Rule(Path dir, boolean nested, Set<String> exts) {
+        boolean inPlace(Path file) {
+            return nested ? file.startsWith(dir) : dir.equals(file.getParent());
         }
     }
 }
