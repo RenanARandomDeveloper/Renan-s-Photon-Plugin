@@ -24,8 +24,6 @@ import_formatter:
     Consumer: java.util.function
     Capabilities: net.neoforged.neoforge.capabilities
     MeshData: com.mojang.blaze3d.vertex
-<<<<<<< HEAD
-=======
 
 base_templates:
   - template: CheckFXBlock.java.ftl
@@ -107,4 +105,3 @@ base_templates:
   - template: PhotonFx.java.ftl
     name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/PhotonFx.java"
     condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
->>>>>>> ff4b01f (Update 4.0)
