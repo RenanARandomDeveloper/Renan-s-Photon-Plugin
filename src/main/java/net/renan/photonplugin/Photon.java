@@ -16,6 +16,7 @@ import net.renan.photonplugin.fixers.ForgeMixinsExtra;
 import net.renan.photonplugin.foldercreators.FolderCreatorForge;
 import net.renan.photonplugin.foldercreators.FolderCreatorNeo;
 import net.renan.photonplugin.io.PhotonLog;
+import net.renan.photonplugin.preload.PreloadSync;
 import net.renan.photonplugin.ui.resources.ResourceMenusForge;
 import net.renan.photonplugin.ui.resources.ResourceMenusNeo;
 import net.renan.photonplugin.ui.workspace.WorkspaceMenuForge;
@@ -74,6 +75,7 @@ public final class Photon extends JavaPlugin {
                     new Toggle(() -> AssetPlacement.startSync(dir), () -> AssetPlacement.stopSync(dir)),
                     new Toggle(() -> FolderCreatorNeo.createStructure(dir)),
                     new Toggle(() -> CopyFilesToAssetsFolderNeo.startSync(dir), () -> CopyFilesToAssetsFolderNeo.stopSync(dir)),
+                    new Toggle(() -> PreloadSync.watch(m), () -> PreloadSync.unwatch(m)),
                     new Toggle(() -> ResourceMenusNeo.setupMenu(m), () -> ResourceMenusNeo.removeMenu(m)),
                     new Toggle(() -> WorkspaceMenuNeo.setupMenu(m), () -> WorkspaceMenuNeo.removeMenu(m)),
                     new Toggle(() -> BackupNeo.setup(m), () -> BackupNeo.shutdown(m)));

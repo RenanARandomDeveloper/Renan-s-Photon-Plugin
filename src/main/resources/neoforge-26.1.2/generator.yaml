@@ -105,3 +105,7 @@ base_templates:
   - template: PhotonFx.java.ftl
     name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/PhotonFx.java"
     condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}
+
+  - template: PhotonFxPreload.java.ftl
+    name: "@SRCROOT/@BASEPACKAGEPATH/photon_plugin/PhotonFxPreload.java"
+    condition: ${settings.getMCreatorDependenciesRaw()?seq_contains("photon_plugin")}

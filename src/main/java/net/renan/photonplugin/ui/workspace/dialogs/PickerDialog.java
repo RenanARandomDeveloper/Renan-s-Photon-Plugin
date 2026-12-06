@@ -85,6 +85,7 @@ final class PickerDialog {
     }
 
     enum Mode {
+        ADD(PRIMARY, true, false, true),
         EXPORT(PRIMARY, true, false, true),
         RESTORE(PRIMARY, false, false, false),
         EXPLORE(PRIMARY, true, false, false), // read-only, so Enter can open it

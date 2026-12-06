@@ -25,12 +25,18 @@ final class Picker {
     private static final int MAX_LIST_WIDTH = 420;
     private final List<JList<Row>> lists = new ArrayList<>();
     private final boolean multi;
+    private final boolean plainWheel;
     private final int total;
     private final JLabel count = DialogUtils.mutedCaption();
     private final JComponent component;
 
     Picker(boolean multi, List<Section> sections) {
+        this(multi, sections, false);
+    }
+
+    Picker(boolean multi, List<Section> sections, boolean plainWheel) {
         this.multi = multi;
+        this.plainWheel = plainWheel;
         total = sections.stream().mapToInt(s -> s.rows().size()).sum();
         int longest = sections.stream().mapToInt(s -> s.rows().size()).max().orElse(0);
         int visibleRows = Math.clamp(longest + 1, MIN_ROWS, MAX_ROWS + 1);
@@ -60,8 +66,8 @@ final class Picker {
         component = wrapper;
     }
 
-    private static JComponent emptyState(int visibleRows) {
-        JLabel label = new JLabel(L10N.t("plugin.photon.workspacemenu.backup.list.empty"), SwingConstants.CENTER);
+    private static JComponent emptyState(int visibleRows, String text) {
+        JLabel label = new JLabel(text, SwingConstants.CENTER);
         label.setForeground(PhotonTheme.mutedForeground());
         label.setFont(label.getFont().deriveFont(Font.ITALIC));
 
@@ -78,23 +84,6 @@ final class Picker {
         int index = list.locationToIndex(point);
         Rectangle cell = index < 0 ? null : list.getCellBounds(index, index);
         return cell != null && cell.contains(point) ? index : -1;
-    }
-
-    // Alt + mouse wheel moves the single selection row by row.
-    private static void wheelNavigation(JList<?> list) {
-        list.addMouseWheelListener(e -> {
-            int selected = list.getMinSelectionIndex();
-            if (!e.isAltDown() || selected != list.getMaxSelectionIndex()) {
-                return;
-            }
-            int next = selected + e.getWheelRotation();
-            if (next < 0 || next >= list.getModel().getSize()) {
-                return;
-            }
-            list.setSelectedIndex(next);
-            list.ensureIndexIsVisible(next);
-            e.consume();
-        });
     }
 
     JComponent component() {
@@ -146,7 +135,7 @@ final class Picker {
     private JComponent column(Section section, int visibleRows) {
         JComponent body;
         if (section.rows().isEmpty()) {
-            body = emptyState(visibleRows);
+            body = emptyState(visibleRows, section.empty());
         } else {
             JList<Row> list = newList(section.rows(), visibleRows);
             lists.add(list);
@@ -193,7 +182,7 @@ final class Picker {
         list.setSelectionForeground(Color.WHITE);
         list.setCellRenderer(new RowRenderer());
         dragSelection(list);
-        wheelNavigation(list);
+        UiUtils.wheelSelection(list, e -> plainWheel || e.isAltDown());
         if (multi) {
             // Ctrl/Cmd+A with the list focused: the default "selectAll" would only cover this list, not every section.
             list.getActionMap().put("selectAll", UiUtils.action(this::selectAll));
@@ -258,7 +247,10 @@ final class Picker {
     record Row(File file, String name, String detail) {
     }
 
-    record Section(String title, List<Row> rows) {
+    record Section(String title, List<Row> rows, String empty) {
+        Section(String title, List<Row> rows) {
+            this(title, rows, L10N.t("plugin.photon.workspacemenu.backup.list.empty"));
+        }
     }
 
     @SuppressWarnings("serial")

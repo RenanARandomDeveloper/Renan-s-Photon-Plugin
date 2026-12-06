@@ -3,6 +3,7 @@ package net.renan.photonplugin.ui.resources.fx;
 import net.mcreator.ui.MCreator;
 import net.mcreator.workspace.elements.ModElement;
 import net.renan.photonplugin.blockly.effectlist.FXListManager;
+import net.renan.photonplugin.preload.PreloadSync;
 import net.renan.photonplugin.references.SourceScanner;
 import net.renan.photonplugin.ui.browser.MenuToolbars;
 import net.renan.photonplugin.ui.browser.dialogs.UsagesResultDialog.UsageGroup;
@@ -28,22 +29,32 @@ import java.util.function.Supplier;
 
 public final class ResourceMenuFX {
 
-    private static final VirtualResourceProfile PROFILE = new VirtualResourceProfile(FXListManager.FX_EXTENSION,
-            "64px_photon.fx", "FX", FXListManager::addEntries, FXListManager::removeEntries, FXListManager::renameEntry, true,
-            new VirtualResourceProfile.UsageTexts("plugin.photon.resourcemenu.search.usages",
-                    "plugin.photon.resourcemenu.search.usages.no.selection", "plugin.photon.resourcemenu.search.usages.title"),
-            ResourceMenuFX::usagesByName);
-
     private ResourceMenuFX() {
+    }
+
+    private static VirtualResourceProfile profile(MCreator mcreator) {
+        return new VirtualResourceProfile(FXListManager.FX_EXTENSION, "64px_photon.fx", "FX", FXListManager::addEntries,
+                (workspace, files) -> {
+                    FXListManager.removeEntries(workspace, files);
+                    PreloadSync.removed(mcreator, files);
+                },
+                (workspace, from, to) -> {
+                    FXListManager.renameEntry(workspace, from, to);
+                    PreloadSync.renamed(mcreator, from, to);
+                }, true,
+                new VirtualResourceProfile.UsageTexts("plugin.photon.resourcemenu.search.usages",
+                        "plugin.photon.resourcemenu.search.usages.no.selection", "plugin.photon.resourcemenu.search.usages.title"),
+                ResourceMenuFX::usagesByName);
     }
 
     public static JPanel createFXPanel(MCreator mcreator, Supplier<File> targetDirGetter, boolean enablePreview, PreviewMode mode) {
         File workspaceFolder = mcreator.getWorkspace().getWorkspaceFolder();
         FXListManager.initialize(workspaceFolder, targetDirGetter.get());
 
-        VirtualBrowserPanel browser = new VirtualBrowserPanel(workspaceFolder, targetDirGetter, PROFILE);
+        VirtualResourceProfile profile = profile(mcreator);
+        VirtualBrowserPanel browser = new VirtualBrowserPanel(workspaceFolder, targetDirGetter, profile);
 
-        Component[] toolbarItems = VirtualToolbar.build(mcreator, browser, imported -> PROFILE.entriesAdded(workspaceFolder, imported));
+        Component[] toolbarItems = VirtualToolbar.build(mcreator, browser, imported -> profile.entriesAdded(workspaceFolder, imported));
 
         return MenuToolbars.assemblePanel(enablePreview ? withPreview(browser, workspaceFolder, targetDirGetter, mode) : browser,
                 browser, targetDirGetter, (root, changed, kind) -> {
@@ -57,9 +68,13 @@ public final class ResourceMenuFX {
                             if (fx) {
                                 FXListManager.removeEntry(workspaceFolder, file);
                                 browser.getStore().removeFiles(List.of(file));
+                                PreloadSync.request(mcreator);
                             }
                         }
-                        case OVERFLOW -> FXListManager.syncFxDir(workspaceFolder, targetDirGetter.get());
+                        case OVERFLOW -> {
+                            FXListManager.syncFxDir(workspaceFolder, targetDirGetter.get());
+                            PreloadSync.request(mcreator);
+                        }
                     }
                 }, toolbarItems);
     }

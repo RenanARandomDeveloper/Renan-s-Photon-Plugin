@@ -51,27 +51,6 @@ public final class DialogUtils {
         bindShortcut(dialog.getRootPane(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), close);
     }
 
-    public static boolean reuse(JFrame owner, String key) {
-        if (owner.getRootPane().getClientProperty(key) instanceof JDialog open && open.isDisplayable()) {
-            open.toFront();
-            return true;
-        }
-        return false;
-    }
-
-    public static void track(JFrame owner, String key, JDialog dialog) {
-        JRootPane root = owner.getRootPane();
-        root.putClientProperty(key, dialog);
-        dialog.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
-                if (root.getClientProperty(key) == dialog) {
-                    root.putClientProperty(key, null);
-                }
-            }
-        });
-    }
-
     public static void bindShortcut(JComponent root, KeyStroke keyStroke, Runnable action) {
         String key = "photon.shortcut." + keyStroke;
         root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(keyStroke, key);

@@ -24,7 +24,6 @@ import static net.renan.photonplugin.ui.workspace.theme.PhotonTheme.ButtonVarian
 import static net.renan.photonplugin.ui.workspace.theme.PhotonTheme.ButtonVariant.PRIMARY;
 
 public final class BackupMenuDialog {
-    private static final String KEY = "photon.backupMenu";
     private static final int MIN_BUTTON_WIDTH = 220;
     private static final String MULTI_EXPORT_FILE_NAME = "photon_backups_export.zip";
     private static final DateTimeFormatter MANUAL_DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
@@ -34,9 +33,6 @@ public final class BackupMenuDialog {
     }
 
     public static void show(MCreator mcreator) {
-        if (DialogUtils.reuse(mcreator, KEY)) {
-            return;
-        }
         String title = L10N.t("plugin.photon.workspacemenu.backup.title");
         File workspace = mcreator.getWorkspaceFolder();
         if (workspace == null) {
@@ -45,9 +41,8 @@ public final class BackupMenuDialog {
         }
         BackupService backup = BackupService.forWorkspace(workspace);
 
-        JDialog dialog = new JDialog(mcreator, title, false);
+        JDialog dialog = new JDialog(mcreator, title, Dialog.ModalityType.APPLICATION_MODAL);
         DialogUtils.closeWhenIdle(dialog);
-        DialogUtils.track(mcreator, KEY, dialog);
 
         JButton backupNow = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.backup.now"), PRIMARY, () -> backupNow(dialog, backup, title));
         JButton export = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.backup.export"), NEUTRAL, () -> exportBackups(dialog, backup));

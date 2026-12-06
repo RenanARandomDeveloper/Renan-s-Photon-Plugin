@@ -3,6 +3,7 @@ package net.renan.photonplugin.ui.resources.fx;
 import net.mcreator.ui.MCreator;
 import net.renan.photonplugin.blockly.effectlist.FXListManager;
 import net.renan.photonplugin.io.PhotonLog;
+import net.renan.photonplugin.preload.PreloadSync;
 import net.renan.photonplugin.references.FxPackUsageSearcher;
 import net.renan.photonplugin.ui.browser.MenuToolbars;
 import net.renan.photonplugin.ui.browser.dialogs.UsagesResultDialog.UsageGroup;
@@ -22,23 +23,32 @@ import java.util.function.Supplier;
 
 public final class ResourceMenuNeoFXPack {
 
-    private static final VirtualResourceProfile PROFILE = new VirtualResourceProfile(FXListManager.FXPACK_EXTENSION,
-            "64px_photon.fxpack", "FX Pack", FXListManager::addFxPackEntries, FXListManager::removeFxPackEntries,
-            FXListManager::renameFxPackEntry, false,
-            new VirtualResourceProfile.UsageTexts("plugin.photon.resourcemenu.search.fxpack.usages",
-                    "plugin.photon.resourcemenu.search.fxpack.usages.no.selection",
-                    "plugin.photon.resourcemenu.search.fxpack.usages.title"),
-            ResourceMenuNeoFXPack::usages);
-
     private ResourceMenuNeoFXPack() {
+    }
+
+    private static VirtualResourceProfile profile(MCreator mcreator) {
+        return new VirtualResourceProfile(FXListManager.FXPACK_EXTENSION, "64px_photon.fxpack", "FX Pack",
+                FXListManager::addFxPackEntries,
+                (workspace, files) -> {
+                    FXListManager.removeFxPackEntries(workspace, files);
+                    PreloadSync.removed(mcreator, files);
+                },
+                (workspace, from, to) -> {
+                    FXListManager.renameFxPackEntry(workspace, from, to);
+                    PreloadSync.renamed(mcreator, from, to);
+                }, false,
+                new VirtualResourceProfile.UsageTexts("plugin.photon.resourcemenu.search.fxpack.usages",
+                        "plugin.photon.resourcemenu.search.fxpack.usages.no.selection",
+                        "plugin.photon.resourcemenu.search.fxpack.usages.title"),
+                ResourceMenuNeoFXPack::usages);
     }
 
     public static JPanel createFXPanel(MCreator mcreator, Supplier<File> targetDirGetter, boolean withPreview) {
         File workspaceFolder = mcreator.getWorkspace().getWorkspaceFolder();
-        FxPackSync sync = new FxPackSync(workspaceFolder, targetDirGetter);
+        FxPackSync sync = new FxPackSync(mcreator, workspaceFolder, targetDirGetter);
         sync.syncNow();
 
-        VirtualBrowserPanel browser = new VirtualBrowserPanel(workspaceFolder, targetDirGetter, PROFILE);
+        VirtualBrowserPanel browser = new VirtualBrowserPanel(workspaceFolder, targetDirGetter, profile(mcreator));
 
         Component[] toolbarItems = VirtualToolbar.build(mcreator, browser, imported -> {
             sync.requestSync();
@@ -60,12 +70,14 @@ public final class ResourceMenuNeoFXPack {
 
         private static final long DEBOUNCE_MILLIS = 400L;
 
+        private final MCreator mcreator;
         private final File workspaceFolder;
         private final Supplier<File> fxPackDirGetter;
         private final ScheduledThreadPoolExecutor scheduler = createScheduler();
         private final AtomicBoolean pending = new AtomicBoolean();
 
-        FxPackSync(File workspaceFolder, Supplier<File> fxPackDirGetter) {
+        FxPackSync(MCreator mcreator, File workspaceFolder, Supplier<File> fxPackDirGetter) {
+            this.mcreator = mcreator;
             this.workspaceFolder = workspaceFolder;
             this.fxPackDirGetter = fxPackDirGetter;
         }
@@ -92,6 +104,7 @@ public final class ResourceMenuNeoFXPack {
 
         synchronized void syncNow() {
             if (workspaceFolder != null) FXListManager.syncFxPackDir(workspaceFolder, fxPackDirGetter.get());
+            PreloadSync.request(mcreator);
         }
     }
 }

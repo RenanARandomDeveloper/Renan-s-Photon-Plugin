@@ -6,6 +6,8 @@ import net.renan.photonplugin.backup.BackupService;
 import net.renan.photonplugin.backup.BackupService.BackupType;
 import net.renan.photonplugin.io.PhotonLog;
 import net.renan.photonplugin.preferences.PhotonSettings;
+import net.renan.photonplugin.preload.PreloadCatalog;
+import net.renan.photonplugin.preload.PreloadSync;
 import net.renan.photonplugin.ui.OnEdit;
 import net.renan.photonplugin.ui.UiUtils;
 import net.renan.photonplugin.ui.workspace.MenuBar;
@@ -23,36 +25,31 @@ import static net.renan.photonplugin.ui.workspace.theme.PhotonTheme.ButtonVarian
 import static net.renan.photonplugin.ui.workspace.theme.PhotonTheme.ButtonVariant.PRIMARY;
 
 public final class SettingsDialog {
-    private static final String KEY = "photon.settingsMenu";
 
     private SettingsDialog() {
     }
 
     public static void show(MCreator mcreator) {
-        if (DialogUtils.reuse(mcreator, KEY)) {
-            return;
-        }
         String title = L10N.t("plugin.photon.workspacemenu.settings.title");
-        JDialog dialog = new JDialog(mcreator, title, false);
+        JDialog dialog = new JDialog(mcreator, title, Dialog.ModalityType.APPLICATION_MODAL);
         DialogUtils.closeWhenIdle(dialog);
-        DialogUtils.track(mcreator, KEY, dialog);
 
-        Form form = new Form(PhotonSettings.of(mcreator.getWorkspaceFolder()));
+        Form form = new Form(mcreator, dialog, PhotonSettings.of(mcreator.getWorkspaceFolder()));
         JButton save = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.settings.save"), PRIMARY, () -> {
             if (form.validate()) {
-                save(dialog, mcreator, title, form.read());
+                save(dialog, mcreator, title, form.base, form.read());
             }
         });
-        JButton defaults = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.settings.defaults"), NEUTRAL, () -> form.load(PhotonSettings.DEFAULTS));
+        JButton defaults = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.settings.defaults"), NEUTRAL, form::restoreDefaults);
         JButton cancel = PhotonTheme.button(L10N.t("plugin.photon.workspacemenu.settings.cancel"), NEUTRAL, dialog::dispose);
 
         DialogUtils.present(dialog, mcreator, DialogUtils.withButtons(form.panel(), defaults, cancel, save), save,
                 false);
     }
 
-    private static void save(JDialog dialog, MCreator mcreator, String title, PhotonSettings next) {
+    private static void save(JDialog dialog, MCreator mcreator, String title, PhotonSettings base, PhotonSettings next) {
         File workspace = mcreator.getWorkspaceFolder();
-        if (next.equals(PhotonSettings.of(workspace))) {
+        if (next.equals(base)) {
             dialog.dispose();
             return;
         }
@@ -63,9 +60,10 @@ public final class SettingsDialog {
                 return;
             }
             SwingWorkers.run(dialog, () -> {
-                PhotonSettings.save(workspace, next);
+                PhotonSettings saved = PhotonSettings.update(workspace, current -> next);
                 BackupService.forWorkspace(workspace).applySettings();
-                return next;
+                PreloadSync.request(mcreator); // async: a failure writing the class doesn't fail the save
+                return saved;
             }, saved -> {
                 PhotonLog.info("Photon settings saved: %s", saved);
                 MenuBar.updateVisibility(mcreator);
@@ -87,26 +85,32 @@ public final class SettingsDialog {
         return Math.max(0, backup.listAvailableBackups(type).size() - max);
     }
 
-    private static final class Form {
+    static final class Form {
         private final JCheckBox backupEnabled = check(L10N.t("plugin.photon.workspacemenu.settings.backup.enabled"));
         private final JCheckBox autoEnabled = check(L10N.t("plugin.photon.workspacemenu.settings.backup.auto_enabled"));
         private final Field manualMax = new Field();
         private final Field autoMax = new Field();
         private final List<Field> limits = List.of(manualMax, autoMax);
+        private final PhotonSettings base;
+        private final PreloadSection preload;
+        private final boolean preloadSupported;
 
-        Form(PhotonSettings settings) {
+        Form(MCreator mcreator, JDialog dialog, PhotonSettings settings) {
+            base = settings;
+            preload = new PreloadSection(mcreator, dialog);
+            preloadSupported = PreloadCatalog.supported(mcreator);
             backupEnabled.addActionListener(e -> syncEnabled());
             autoEnabled.addActionListener(e -> syncEnabled());
             load(settings);
         }
 
-        private static JCheckBox check(String label) {
+        static JCheckBox check(String label) {
             JCheckBox box = new JCheckBox(label);
             box.setOpaque(false);
             return box;
         }
 
-        private static JPanel column(JComponent... items) {
+        static JPanel column(JComponent... items) {
             JPanel panel = new JPanel();
             panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
             panel.setOpaque(false);
@@ -118,7 +122,7 @@ public final class SettingsDialog {
             return panel;
         }
 
-        private static JPanel captioned(JCheckBox box, String caption) {
+        static JPanel captioned(JCheckBox box, String caption) {
             return column(box, caption(caption, 26));
         }
 
@@ -130,7 +134,7 @@ public final class SettingsDialog {
             return column(line, caption(caption, 0), field.feedback);
         }
 
-        private static JLabel caption(String caption, int indent) {
+        static JLabel caption(String caption, int indent) {
             String text = UiUtils.escapeHtml(caption);
             JLabel label = DialogUtils.mutedCaption();
             label.setText("<html><body style='width:330px'>" + text + "</body></html>");
@@ -143,7 +147,12 @@ public final class SettingsDialog {
             autoEnabled.setSelected(s.autoBackupEnabled());
             manualMax.set(s.manualMaxBackups());
             autoMax.set(s.autoMaxBackups());
+            preload.load(s);
             syncEnabled();
+        }
+
+        void restoreDefaults() {
+            load(PhotonSettings.DEFAULTS.withPreloadFiles(preload.files()));
         }
 
         boolean validate() {
@@ -154,7 +163,7 @@ public final class SettingsDialog {
 
         PhotonSettings read() {
             return new PhotonSettings(backupEnabled.isSelected(), autoEnabled.isSelected(), manualMax.value(),
-                    autoMax.value());
+                    autoMax.value(), preload.enabled(), preload.files());
         }
 
         private void syncEnabled() {
@@ -175,6 +184,10 @@ public final class SettingsDialog {
                             L10N.t("plugin.photon.workspacemenu.settings.backup.manual_max.caption")),
                     row(L10N.t("plugin.photon.workspacemenu.settings.backup.auto_max"), autoMax,
                             L10N.t("plugin.photon.workspacemenu.settings.backup.auto_max.caption"))));
+            if (preloadSupported) {
+                body.add(Box.createVerticalStrut(12));
+                body.add(preload.card());
+            }
             return body;
         }
     }
