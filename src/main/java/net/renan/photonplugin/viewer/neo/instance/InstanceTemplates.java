@@ -4,6 +4,8 @@ import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 
 import java.util.*;
 
+// Caches the baked template of every effect that is placed somewhere, and which effects depend on which, so changing
+// one only drops the templates that use it. The effects being baked are on a stack, which is how a cycle is found.
 public final class InstanceTemplates implements InstanceBaker.Templates {
     private final Source source;
     private final Canonicalizer canonicalizer;
@@ -35,6 +37,7 @@ public final class InstanceTemplates implements InstanceBaker.Templates {
             cycle.add(id);
             return new InstanceBaker.Cyclic(List.copyOf(cycle));
         }
+        // A cached template can still close a cycle: it does if it depends on an effect that is being baked now.
         InstanceTemplate cached = cache.get(id);
         if (cached != null) {
             for (int i = 0; i < baking.size(); i++) {
@@ -67,12 +70,15 @@ public final class InstanceTemplates implements InstanceBaker.Templates {
         }
         NbtTag.CompoundTag timeline = raw.get(InstanceTags.TIMELINE) instanceof NbtTag.CompoundTag t ? Nbt.copy(t) : null;
         InstanceTemplate template = new InstanceTemplate(id, objects, timeline, baked.dependencies());
+        // A template that took part in a cycle is not cached, because what it holds depends on where the cycle was
+        // entered.
         if (!onCycle.remove(id)) {
             cache.put(id, template);
         }
         return new InstanceBaker.Found(template);
     }
 
+    // Bakes the effect being parsed itself: its own id goes on the stack, so an effect that places itself is a cycle.
     public synchronized InstanceBaker.Result bake(Collection<ResourceId> as, NbtTag.CompoundTag fxData) {
         List<ResourceId> pushed = new ArrayList<>();
         for (ResourceId id : as) {
@@ -98,6 +104,7 @@ public final class InstanceTemplates implements InstanceBaker.Templates {
         }
     }
 
+    // Drops the templates of these effects and of every effect that places them, directly or not, and returns them all.
     public synchronized Set<ResourceId> invalidate(Collection<ResourceId> ids) {
         Set<ResourceId> closure = new LinkedHashSet<>();
         ArrayDeque<ResourceId> queue = new ArrayDeque<>(ids);

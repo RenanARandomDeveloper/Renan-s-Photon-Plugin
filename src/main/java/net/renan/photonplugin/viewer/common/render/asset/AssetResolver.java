@@ -1,5 +1,6 @@
 package net.renan.photonplugin.viewer.common.render.asset;
 
+import net.renan.photonplugin.viewer.common.PreviewMode;
 import net.renan.photonplugin.viewer.common.io.BoundedIO;
 import net.renan.photonplugin.viewer.common.render.PreviewDiagnostics;
 import net.renan.photonplugin.viewer.common.render.texture.Images;
@@ -21,6 +22,7 @@ import java.util.zip.ZipInputStream;
 
 public final class AssetResolver {
     private static final String BUNDLE_RESOURCE = "/photon-default-assets.zip";
+    private static final String FORGE_FOLDER = "forge";
     private static final String JPEG_COLOR_SUFFIX = ".jpg";
     private static final String JPEG_ALPHA_SUFFIX = ".a.jpg";
     private static final int ALPHA_SNAP = 5;
@@ -34,15 +36,23 @@ public final class AssetResolver {
     private final List<File> assetRoots;
     private final AssetSource pack;
     private final PreviewDiagnostics diagnostics;
+    // The bundled defaults and the installed .photon folder keep NeoForge's assets at the top and Forge's (1.20.1)
+    // under this folder, so each mode reads only its own. Empty for NeoForge.
+    private final String editionFolder;
 
     public AssetResolver(List<File> assetRoots, PreviewDiagnostics diagnostics) {
         this(assetRoots, null, diagnostics);
     }
 
     public AssetResolver(List<File> assetRoots, AssetSource pack, PreviewDiagnostics diagnostics) {
+        this(assetRoots, pack, diagnostics, PreviewMode.NEOFORGE);
+    }
+
+    public AssetResolver(List<File> assetRoots, AssetSource pack, PreviewDiagnostics diagnostics, PreviewMode mode) {
         this.assetRoots = assetRoots;
         this.pack = pack;
         this.diagnostics = diagnostics;
+        this.editionFolder = mode == PreviewMode.FORGE ? FORGE_FOLDER : "";
     }
 
     public AssetResolver(File assetsRoot, PreviewDiagnostics diagnostics) {
@@ -199,22 +209,23 @@ public final class AssetResolver {
             return null;
         }
         for (File root : assetRoots) {
-            byte[] bytes = readFromDisk(root, ref);
+            File base = isInstalledDefaults(root) && !editionFolder.isEmpty() ? new File(root, editionFolder) : root;
+            byte[] bytes = readFromDisk(base, ref);
             if (bytes == null && isInstalledDefaults(root)) {
-                bytes = composeJpegTexture(p -> readFromDisk(root, new Reference(ref.namespace(), p)), ref.path());
+                bytes = composeJpegTexture(p -> readFromDisk(base, new Reference(ref.namespace(), p)), ref.path());
             }
             if (bytes != null) {
                 return new Resolved(bytes, root);
             }
         }
         Map<String, byte[]> bundle = bundledEntries(diagnostics);
-        String bundleKey = ref.namespace() + "/" + ref.path();
+        String bundleKey = bundleKey(ref.namespace(), ref.path());
         byte[] fromBundle = bundle.get(bundleKey);
         if (fromBundle == null) {
             fromBundle = composedTextures.get(bundleKey);
         }
         if (fromBundle == null) {
-            fromBundle = composeJpegTexture(p -> bundle.get(ref.namespace() + "/" + p), ref.path());
+            fromBundle = composeJpegTexture(p -> bundle.get(bundleKey(ref.namespace(), p)), ref.path());
             if (fromBundle != null) {
                 composedTextures.put(bundleKey, fromBundle);
             }
@@ -224,6 +235,10 @@ public final class AssetResolver {
         }
         byte[] fromPack = readFromPack(PACK_ASSETS_PREFIX + ref.namespace() + "/" + ref.path());
         return fromPack != null ? new Resolved(fromPack, null) : null;
+    }
+
+    private String bundleKey(String namespace, String path) {
+        return (editionFolder.isEmpty() ? "" : editionFolder + "/") + namespace + "/" + path;
     }
 
     public LibraryPath parseLibraryPath(String resourcePath) {

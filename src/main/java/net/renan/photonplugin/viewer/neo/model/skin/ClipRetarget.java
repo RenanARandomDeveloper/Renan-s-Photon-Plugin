@@ -9,6 +9,8 @@ public final class ClipRetarget {
     private ClipRetarget() {
     }
 
+    // Moves clips made for another skeleton onto this one, matching joints by name (the first joint wins when a name
+    // repeats). Channels whose joint has no match are dropped, and a clip left with no channels is skipped.
     public static Result onto(Skeleton target, Skeleton source, List<AnimationClip> clips, String label) {
         Map<String, Integer> slotOfName = new HashMap<>();
         for (int joint = target.jointCount() - 1; joint >= 0; joint--) {

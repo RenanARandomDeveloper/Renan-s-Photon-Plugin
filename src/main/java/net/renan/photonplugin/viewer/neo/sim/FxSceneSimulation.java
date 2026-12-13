@@ -2,9 +2,12 @@ package net.renan.photonplugin.viewer.neo.sim;
 
 import net.renan.photonplugin.viewer.common.math.Quat;
 import net.renan.photonplugin.viewer.common.math.Vec3;
+import net.renan.photonplugin.viewer.common.model.SortGroup;
 import net.renan.photonplugin.viewer.common.render.SceneLighting;
+import net.renan.photonplugin.viewer.common.sim.PreviewMotion;
 import net.renan.photonplugin.viewer.common.sim.PreviewSimulation;
 import net.renan.photonplugin.viewer.neo.model.mesh.ObjMesh;
+import net.renan.photonplugin.viewer.neo.model.object.FxObjectData;
 import net.renan.photonplugin.viewer.neo.model.scene.FxScene;
 import net.renan.photonplugin.viewer.neo.model.scene.ModelSource;
 import net.renan.photonplugin.viewer.neo.sim.collision.ContactMemory;
@@ -19,6 +22,7 @@ import net.renan.photonplugin.viewer.neo.sim.world.LightSim;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -27,6 +31,8 @@ public final class FxSceneSimulation {
     private static final int MAX_STEPS_PER_CALL = 200_000;
     private static final float MAX_PARTIAL = 0.9999f;
     private final FxScene scene;
+    // The effect as authored: where hierarchy sub-emitters find their templates (the played scene hides them)
+    private final FxScene hostScene;
     private final Function<ModelSource, ObjMesh> meshResolver;
     private final Function<String, FxScene> subEffectResolver;
     private final boolean autoRestart;
@@ -45,6 +51,11 @@ public final class FxSceneSimulation {
     private float sceneAge;
     // Fraction of a tick already elapsed but not yet simulated; the drawing interpolates the last tick by it.
     private float partial;
+    // A path the preview gives the effect (see PreviewMotion); only the effect on display has one, never a sub-instance
+    private PreviewMotion previewMotion = PreviewMotion.NONE;
+    // The camera the Camera Anchor objects follow (set by the renderer each frame; the ticks reuse the last one)
+    private Vec3 anchorCameraPosition;
+    private Quat anchorCameraRotation;
 
     public FxSceneSimulation(FxScene scene, long baseSeed) {
         this(scene, baseSeed, source -> ObjMesh.EMPTY, id -> null);
@@ -56,20 +67,24 @@ public final class FxSceneSimulation {
 
     public FxSceneSimulation(FxScene scene, long baseSeed, Function<ModelSource, ObjMesh> meshResolver,
                              Function<String, FxScene> subEffectResolver) {
-        this(scene, baseSeed, meshResolver, subEffectResolver, true, Vec3.zero(), Quat.identity(), 0, new int[1]);
+        this(HierarchyTemplates.hide(scene), baseSeed, meshResolver, subEffectResolver, true, Vec3.zero(),
+                Quat.identity(), 0, new SubInstanceBudget(), scene);
     }
 
     FxSceneSimulation(FxScene scene, long baseSeed, Function<ModelSource, ObjMesh> meshResolver,
                       Function<String, FxScene> subEffectResolver, boolean autoRestart,
-                      Vec3 rootWorldPosition, Quat rootRotation, int depth, int[] globalSubInstanceCount) {
+                      Vec3 rootWorldPosition, Quat rootRotation, int depth, SubInstanceBudget budget,
+                      FxScene hostScene) {
         this.scene = scene;
+        this.hostScene = hostScene == null ? scene : hostScene;
         this.baseSeed = baseSeed;
         this.meshResolver = meshResolver;
         this.subEffectResolver = subEffectResolver;
         this.autoRestart = autoRestart;
         this.rootWorldPosition = rootWorldPosition;
         this.rootRotation = rootRotation == null ? Quat.identity() : rootRotation;
-        this.subInstances = new SubInstances(depth, globalSubInstanceCount, meshResolver, subEffectResolver);
+        this.subInstances = new SubInstances(depth, budget, meshResolver, subEffectResolver,
+                this.hostScene);
         restart();
     }
 
@@ -95,8 +110,10 @@ public final class FxSceneSimulation {
     // Independent copy with the same scene, seed and root, without automatic restart; used to test the end of the
     // effect without touching the simulation on display.
     public FxSceneSimulation probeCopy() {
-        return new FxSceneSimulation(scene, baseSeed, meshResolver, subEffectResolver, false, rootWorldPosition.copy(),
-                rootRotation.copy(), 0, new int[1]);
+        FxSceneSimulation copy = new FxSceneSimulation(scene, baseSeed, meshResolver, subEffectResolver, false,
+                rootWorldPosition.copy(), rootRotation.copy(), 0, new SubInstanceBudget(), hostScene);
+        copy.setPreviewMotion(previewMotion);
+        return copy;
     }
 
     public boolean isFinished() {
@@ -160,6 +177,7 @@ public final class FxSceneSimulation {
         releasing = false;
         timelineSim = new TimelineSim(this, scene.timeline());
         timelineSim.begin();
+        applyPreviewMotion();
         objects.root.refresh();
     }
 
@@ -258,7 +276,120 @@ public final class FxSceneSimulation {
         objects.root.refresh();
     }
 
+    public PreviewMotion previewMotion() {
+        return previewMotion;
+    }
+
+    // The effect as authored (hierarchy templates included)
+    public FxScene authoredScene() {
+        return hostScene;
+    }
+
+    public void setPreviewMotion(PreviewMotion motion) {
+        previewMotion = motion == null ? PreviewMotion.NONE : motion;
+        applyPreviewMotion();
+        objects.root.refresh();
+    }
+
+    // The root goes where the path is at the current effect time; with BEAM_ENDS it stays and the beams' far ends go
+    private void applyPreviewMotion() {
+        boolean moving = previewMotion.active();
+        Vec3 offset = moving ? previewMotion.offsetAt(sceneAge) : null;
+        boolean effect = moving && previewMotion.target() == PreviewMotion.Target.EFFECT;
+        Vec3 base = rootWorldPosition;
+        objects.root.setLocalPosition(base.x + (effect ? offset.x : 0f), base.y + (effect ? offset.y : 0f),
+                base.z + (effect ? offset.z : 0f));
+        Vec3 beamOffset = moving && !effect ? offset : null;
+        for (BeamSim beam : objects.beams) {
+            beam.setPreviewEndOffset(beamOffset);
+        }
+    }
+
+    // Camera Anchor objects ride the camera: their world transform becomes the camera's plus the offsets (Photon's
+    // CameraAnchorObject.syncToCamera), and everything under them follows. Without an anchor this does nothing.
+    public void syncCameraAnchors(Vec3 cameraPosition, Quat cameraRotation) {
+        if (objects.cameraAnchors.isEmpty()) {
+            return;
+        }
+        anchorCameraPosition = cameraPosition.copy();
+        anchorCameraRotation = cameraRotation.copy();
+        applyCameraAnchors();
+        objects.root.refresh();
+    }
+
+    private void applyCameraAnchors() {
+        if (anchorCameraPosition == null) {
+            return;
+        }
+        for (Map.Entry<SceneNode, FxObjectData.CameraAnchor> entry : objects.cameraAnchors.entrySet()) {
+            SceneNode node = entry.getKey();
+            FxObjectData.CameraAnchor anchor = entry.getValue();
+            if (!node.isActive()) {
+                continue;
+            }
+            SceneNode parent = node.parent();
+            if (anchor.followPosition()) {
+                Vec3 offset = new Vec3(anchor.positionOffset());
+                if (anchor.followRotation()) {
+                    offset = anchorCameraRotation.rotate(offset);
+                }
+                Vec3 world = new Vec3(anchorCameraPosition).add(offset);
+                Vec3 local = parent == null ? world : parent.worldToLocal().transformPosition(world);
+                node.setLocalPosition(local.x, local.y, local.z);
+            }
+            if (anchor.followRotation()) {
+                Quat world = anchorCameraRotation.copy();
+                Vec3 ro = anchor.rotationOffset();
+                if (ro.x != 0f || ro.y != 0f || ro.z != 0f) {
+                    float deg = (float) (Math.PI / 180.0);
+                    world = world.multiply(Quat.rotationY(ro.y * deg)).multiply(Quat.rotationX(ro.x * deg))
+                            .multiply(Quat.rotationZ(ro.z * deg));
+                }
+                node.setLocalRotation(parent == null ? world
+                        : parent.world().rotation().conjugate().multiply(world).normalize());
+            }
+        }
+    }
+
+    // The active Sorting Group objects above a node, outermost first (Photon's SortingGroupObject.ancestorsOf). The
+    // cache keeps one SortGroup per object for the frame, so items under the same group compare by identity.
+    public List<SortGroup> sortGroupsOf(SceneNode node, Map<SceneNode, SortGroup> cache) {
+        if (objects.sortingGroups.isEmpty() || node == null) {
+            return List.of();
+        }
+        List<SortGroup> found = null;
+        for (SceneNode p = node.parent(); p != null; p = p.parent()) {
+            FxObjectData.SortingGroup data = objects.sortingGroups.get(p);
+            if (data != null && p.isActive()) {
+                if (found == null) {
+                    found = new ArrayList<>(2);
+                }
+                found.add(cache.computeIfAbsent(p, n -> new SortGroup(data.sortingLayer(), data.orderInLayer(),
+                        n.world().position().copy())));
+            }
+        }
+        if (found == null) {
+            return List.of();
+        }
+        java.util.Collections.reverse(found);
+        return found;
+    }
+
     void refreshRoot() {
+        objects.root.refresh();
+    }
+
+    // Moves the effect's root (a sub-emitter following its parent particle). rotation may be null to keep it.
+    void moveRoot(Vec3 position, Quat rotation) {
+        rootWorldPosition.set(position);
+        objects.root.setLocalPosition(position.x, position.y, position.z);
+        if (rotation != null) {
+            rootRotation.x = rotation.x;
+            rootRotation.y = rotation.y;
+            rootRotation.z = rotation.z;
+            rootRotation.w = rotation.w;
+            objects.root.setLocalRotation(rotation);
+        }
         objects.root.refresh();
     }
 
@@ -288,6 +419,8 @@ public final class FxSceneSimulation {
         for (InstanceSim instance : objects.instances) {
             instance.tick(dt);
         }
+        applyPreviewMotion();
+        applyCameraAnchors();
         objects.root.refresh();
         for (ParticleEmitterSim pe : new ArrayList<>(objects.particleEmitters)) {
             stepObject(pe.node(), dt, pe::beginTick, pe::tick);
@@ -415,6 +548,7 @@ public final class FxSceneSimulation {
         List<TrailEmitterSim> all = new ArrayList<>(objects.trails);
         for (ParticleEmitterSim pe : objects.particleEmitters) {
             all.addAll(pe.carriedTrails());
+            all.addAll(pe.ribbonStrips());
         }
         return subInstances.withDescendants(all, FxSceneSimulation::allTrailsIncludingSubInstances);
     }

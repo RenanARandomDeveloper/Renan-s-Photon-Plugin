@@ -30,6 +30,10 @@ public record SkinnedModel(List<Triangle> triangles, Skeleton skeleton, List<Ani
     public record Vertex(Vec3 position, Vec3 normal, float u, float v, int[] joints, float[] weights) {
     }
 
-    public record Triangle(Vertex a, Vertex b, Vertex c) {
+    // submesh: the glTF primitive it came from, in file order (the mesh shape's single-material option reads it)
+    public record Triangle(Vertex a, Vertex b, Vertex c, int submesh) {
+        public Triangle(Vertex a, Vertex b, Vertex c) {
+            this(a, b, c, 0);
+        }
     }
 }

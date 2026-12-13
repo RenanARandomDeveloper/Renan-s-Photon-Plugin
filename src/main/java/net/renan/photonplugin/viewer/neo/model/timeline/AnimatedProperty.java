@@ -57,7 +57,7 @@ public final class AnimatedProperty {
         }
         for (CurveSegment seg : segments) {
             if (seg.p1x() > seg.p0x() && x >= seg.p0x() && x <= seg.p1x()) {
-                return seg.evaluateY((x - seg.p0x()) / (seg.p1x() - seg.p0x()));
+                return seg.evaluateYXAware((x - seg.p0x()) / (seg.p1x() - seg.p0x()));
             }
         }
         return last.p1y();

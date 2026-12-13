@@ -7,8 +7,8 @@ plugins {
 
 repositories {
     mavenCentral()
-    maven { url "https://repo.gradle.org/gradle/libs-releases" }
-    flatDir { dirs mcreator_path + '/lib' }
+    maven { url = "https://repo.gradle.org/gradle/libs-releases" } // gradle-tooling-api
+    flatDir { dirs file("$mcreator_path/lib") }
 }
 
 group = 'net.renan.photonplugin'
@@ -19,33 +19,28 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 tasks.withType(JavaCompile).configureEach {
     sourceCompatibility = '21'
     targetCompatibility = '21'
-}
-
-project(':MCreator') { mcreatorProject ->
-    mcreatorProject.plugins.withId('idea') {
-        mcreatorProject.idea.project = rootProject.idea.project
-    }
+    options.encoding = 'UTF-8'
 }
 
 configurations {
     implementation.extendsFrom export
 }
 
-evaluationDependsOn(':MCreator')
+def mcreatorProject = project(':MCreator')
 
-def mcreatorProject = rootProject.project(':MCreator')
+mcreatorProject.plugins.withId('idea') {
+    mcreatorProject.idea.project = rootProject.idea.project
+}
+
+evaluationDependsOn(':MCreator')
 
 dependencies {
     implementation mcreatorProject.sourceSets.main.output
+    mcreatorProject.configurations.implementation.dependencies.each { add('implementation', it) }
+
     testImplementation platform('org.junit:junit-bom:5.12.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-afterEvaluate {
-    project(':MCreator').configurations.named("implementation").get().dependencies.each {
-        dependencies.add("implementation", it)
-    }
 }
 
 tasks.test {
@@ -53,19 +48,25 @@ tasks.test {
     systemProperty 'log_directory', layout.buildDirectory.dir('test-runtime').get().asFile.absolutePath
 }
 
+def pluginsDir = layout.buildDirectory.dir('libs').get().asFile
+
 tasks.jar {
-    archiveFileName.set("renan_photon_plugin.zip")
+    archiveFileName = "renan_photon_plugin.zip"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
     from {
         configurations.export.collect { it.isDirectory() ? it : zipTree(it) }
     }
 }
 
 tasks.register('runMCreatorWithPlugin', JavaExec) {
+    group = 'application'
+    description = 'Abre o MCreator com o plugin compilado'
     dependsOn jar
-    environment("MCREATOR_PLUGINS_FOLDER", file("./build/libs"))
+    environment("MCREATOR_PLUGINS_FOLDER", pluginsDir)
     jvmArgs '--add-opens', 'java.base/java.lang=ALL-UNNAMED'
-    classpath = project(':MCreator').sourceSets.main.runtimeClasspath
-    mainClass.set('net.mcreator.Launcher')
+    classpath = mcreatorProject.sourceSets.main.runtimeClasspath
+    mainClass = 'net.mcreator.Launcher'
     workingDir = mcreator_path
 }
 
@@ -73,7 +74,7 @@ subprojects { subproject ->
     subproject.plugins.withType(JavaPlugin) {
         test {
             dependsOn rootProject.jar
-            environment("MCREATOR_PLUGINS_FOLDER", new File(rootProject.projectDir, "/build/libs"))
+            environment("MCREATOR_PLUGINS_FOLDER", pluginsDir)
             workingDir = mcreator_path
         }
     }

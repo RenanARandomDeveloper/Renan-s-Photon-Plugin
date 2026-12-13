@@ -16,6 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+// Remembers the divider share of a workspace in preview.properties, inside the folder of the installed assets. It
+// writes in the background, one write at a time and through a temporary file, and passes every change on to the other
+// splits of the workspace.
 final class PreviewSettings {
     private static final String FILE_NAME = "preview.properties";
     private static final String SHARE_KEY = "browserShare";
@@ -29,6 +32,7 @@ final class PreviewSettings {
 
     private PreviewSettings(Path file) {
         this.file = file;
+        // A saved share outside the allowed range is ignored.
         String raw = read().getProperty(SHARE_KEY);
         if (raw != null) {
             try {

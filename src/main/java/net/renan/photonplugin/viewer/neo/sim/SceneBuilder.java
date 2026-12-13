@@ -23,6 +23,9 @@ final class SceneBuilder {
     private SceneBuilder() {
     }
 
+    // Makes the simulation of every object of the scene, in the order of the scene nodes. Most kinds also register a
+    // rebuilder, which swaps in a fresh simulation (with a new seed) at the same index of its list, and an override
+    // target, which takes the config values that timeline tracks animate by path.
     static void populate(FxSceneSimulation owner, FxScene scene, SceneObjects objects, Random random,
                          Function<ModelSource, ObjMesh> meshResolver) {
         List<SceneNode> objectNodes = objects.objectNodes;
@@ -133,6 +136,8 @@ final class SceneBuilder {
                         overrideTargets.put(node, fresh::setOverride);
                     });
                 }
+                case FxObjectData.SortingGroup group -> objects.sortingGroups.put(node, group);
+                case FxObjectData.CameraAnchor anchor -> objects.cameraAnchors.put(node, anchor);
                 case FxObjectData.Instance fid -> {
                     InstanceSim instance = new InstanceSim(owner, node, fid.timeline());
                     instances.add(instance);
@@ -142,6 +147,7 @@ final class SceneBuilder {
                 }
             }
         }
+        // Emitters read the force fields of the whole scene, so they are given once every object exists.
         for (ParticleEmitterSim pe : particleEmitters) {
             pe.setSceneForceFields(forceFields, "");
         }

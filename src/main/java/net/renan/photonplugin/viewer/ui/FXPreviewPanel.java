@@ -7,6 +7,8 @@ import net.renan.photonplugin.viewer.common.PreviewMode;
 import net.renan.photonplugin.viewer.common.io.BoundedIO;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.PreviewDiagnostics;
+import net.renan.photonplugin.viewer.common.sim.PreviewMotion;
+import net.renan.photonplugin.viewer.common.sim.PreviewMotionAdvice;
 import net.renan.photonplugin.viewer.neo.instance.InstanceSources;
 import net.renan.photonplugin.viewer.neo.instance.ResourceId;
 import net.renan.photonplugin.viewer.neo.pack.FxPackArchive;
@@ -37,6 +39,7 @@ public final class FXPreviewPanel extends JPanel {
     private final PreviewCamera camera = new PreviewCamera();
     private final RenderLoop renderLoop;
     private final EffectBar effectBar;
+    private final MotionBar motionBar;
     private final SceneInfoPanel info;
     private final Action exitFullscreenAction = new AbstractAction() {
         @Override
@@ -84,13 +87,24 @@ public final class FXPreviewPanel extends JPanel {
             public void failed(int generation, Throwable cause) {
                 SwingUtilities.invokeLater(() -> showRenderFailure(generation, cause));
             }
+
+            @Override
+            public void motionAdvice(int generation, PreviewMotionAdvice advice, PreviewMotion motion) {
+                SwingUtilities.invokeLater(() -> showMotion(generation, advice, motion));
+            }
         });
         renderLoop.rasterizeWith(() -> surface.newRasterizer());
         install(cpuSurface());
         effectBar = new EffectBar(this::loadPackEffect);
         info = new SceneInfoPanel(this::restart, this::togglePlayPause, this::stop, renderLoop::simulateTo, renderLoop::reseed);
 
-        add(effectBar, BorderLayout.NORTH);
+        motionBar = new MotionBar(this::pickMotion);
+        // hidden bars take no height, so a plain effect shows neither
+        JPanel bars = new JPanel(new BorderLayout());
+        bars.setOpaque(false);
+        bars.add(effectBar, BorderLayout.NORTH);
+        bars.add(motionBar, BorderLayout.CENTER);
+        add(bars, BorderLayout.NORTH);
         add(info, BorderLayout.SOUTH);
 
         exitFullscreenAction.setEnabled(false);
@@ -114,6 +128,7 @@ public final class FXPreviewPanel extends JPanel {
         currentFile = file;
         currentPack = null;
         effectBar.clear();
+        motionBar.hideBar();
         int token = ++loadToken;
 
         if (file == null) {
@@ -141,6 +156,7 @@ public final class FXPreviewPanel extends JPanel {
         LoadWarmup.cancel();
         renderLoop.stop();
         enter(State.LOADING);
+        motionBar.hideBar();
         info.reset();
         surface.showMessage(L10N.t("plugin.photon.resourcemenu.fx.viewer.loading"));
     }
@@ -259,6 +275,22 @@ public final class FXPreviewPanel extends JPanel {
             return;
         }
         showError(failure(cause));
+    }
+
+    private void showMotion(int generation, PreviewMotionAdvice advice, PreviewMotion motion) {
+        if (generation == loadToken) {
+            motionBar.show(advice, motion);
+        }
+    }
+
+    // The effect restarts on the picked path and plays, so the result is seen right away
+    private void pickMotion(PreviewMotion motion) {
+        if (state != State.PLAYING) {
+            return;
+        }
+        renderLoop.setPreviewMotion(motion);
+        setPaused(false);
+        info.showPlay(false);
     }
 
     private void togglePlayPause() {

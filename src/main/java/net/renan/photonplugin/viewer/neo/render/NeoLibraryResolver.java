@@ -11,6 +11,9 @@ import net.renan.photonplugin.viewer.neo.parse.MaterialParser;
 
 import java.util.Map;
 
+// Resolves the library references of materials, built-in(name) or file(path). Shader graphs are not interpreted: the
+// first texture a graph references stands in for it, with a warning, and built-in materials are mapped to one of
+// Photon's textures.
 public final class NeoLibraryResolver implements LibraryResolver {
     private static final Map<String, String> BUILTIN_MATERIAL_TEXTURES = Map.of(
             "circle", "photon:textures/particle/circle.png",

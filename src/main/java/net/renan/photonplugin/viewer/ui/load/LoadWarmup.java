@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+// Plays a bundled effect once per edition, in the background, off screen and at low priority, the first time that
+// edition is used. cancel() stops the warm-up for good.
 public final class LoadWarmup {
     private static final Set<PreviewMode> STARTED = ConcurrentHashMap.newKeySet();
     private static final int SURFACE_WIDTH = 160;
@@ -50,6 +52,7 @@ public final class LoadWarmup {
         }
     }
 
+    // Waits for the first frame (up to the timeout), then a little longer, so the frames after it are used as well.
     private static void load(LoadedScene scene) throws InterruptedException {
         CountDownLatch firstFrame = new CountDownLatch(1);
         RenderLoop loop = new RenderLoop(new PreviewCamera(), PreviewDiagnostics.SILENT, new RenderLoop.Listener() {

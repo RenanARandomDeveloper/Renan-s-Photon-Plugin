@@ -4,6 +4,9 @@ import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 
 import java.util.*;
 
+// Expands FX instances (fx_instance objects, which place another effect) into plain objects before the scene is parsed.
+// What an instance places gets new ids, so the same effect can be placed many times, and the instance's saved changes
+// (modified, removed and added objects) are applied on top.
 public final class InstanceBaker {
     public static final Missing MISSING = new Missing();
 
@@ -53,6 +56,8 @@ public final class InstanceBaker {
         return out.toString();
     }
 
+    // PLACED: expanded. MISSING: the source effect could not be read. CYCLIC: it would place itself. BROKEN: the
+    // instance has no id or no source. In all but the first, the instance is kept as saved.
     public enum Status {
         PLACED,
         MISSING,
@@ -166,6 +171,8 @@ public final class InstanceBaker {
             NbtTag.CompoundTag saved = data.get(InstanceTags.OVERRIDES) instanceof NbtTag.CompoundTag overrides
                     ? Nbt.copy(overrides) : null;
 
+            // The changes become a record and the instance's own timeline is dropped; place() puts the template's
+            // timeline in its place.
             data.entries().remove(InstanceTags.OVERRIDES);
             data.entries().remove(InstanceTags.TIMELINE);
             if (id == null || fx == null) {
@@ -213,6 +220,8 @@ public final class InstanceBaker {
                     unusedRemoved.add(removed);
                 }
             }
+            // Changes that no longer fit (the object is gone, was removed with its parent, or the path is not
+            // overridable) are not applied; they stay in the placement's "unused" record.
             Map<UUID, List<InstanceRecord.Modification>> byTarget = new LinkedHashMap<>();
             List<InstanceRecord.Modification> unusedModified = new ArrayList<>();
             for (InstanceRecord.Modification modification : record.modified()) {
@@ -256,6 +265,7 @@ public final class InstanceBaker {
                     }
                 }
 
+                // The top objects hang under the instance object; the others under their placed parent.
                 UUID parent = template.parent(sourceId);
                 InstanceTags.setParent(copy, InstanceIds.ROOT.equals(parent) ? instance : InstanceIds.xor(instance, parent));
                 List<UUID> children = new ArrayList<>();
@@ -264,6 +274,7 @@ public final class InstanceBaker {
                         children.add(InstanceIds.xor(instance, child));
                     }
                 }
+                // Objects of the outer effect that were hung under this one are added as children too.
                 children.addAll(anchored.getOrDefault(sourceId, List.of()));
                 InstanceTags.setChildren(copy, children);
                 UUID placedId = InstanceIds.xor(instance, sourceId);
@@ -286,6 +297,7 @@ public final class InstanceBaker {
                 }
             }
             tops.addAll(anchored.getOrDefault(InstanceIds.ROOT, List.of()));
+            // Children the instance already had in the outer effect stay under it.
             for (UUID child : InstanceTags.children(object)) {
                 if (!tops.contains(child) && outerById.containsKey(child)) {
                     tops.add(child);
@@ -298,6 +310,8 @@ public final class InstanceBaker {
                     new InstanceRecord(unusedModified, unusedRemoved, unusedAdded), Map.copyOf(applied)));
         }
 
+        // Objects of the outer effect that were hung under a placed object stay in the outer effect and are only given
+        // a new parent. If that object is no longer placed, they move under the instance.
         private Map<UUID, List<UUID>> anchors(InstanceTemplate template, UUID instance, Set<UUID> dropped,
                                               InstanceRecord record, List<InstanceRecord.Added> unused) {
             Map<UUID, List<UUID>> out = new HashMap<>();

@@ -31,6 +31,7 @@ public record ResourceId(String namespace, String path) {
         return true;
     }
 
+    // Paths with ".." segments are rejected, so an id can never point outside the assets folder.
     public static boolean validPath(String path) {
         for (int i = 0; i < path.length(); i++) {
             if (!validPathChar(path.charAt(i))) {
@@ -48,6 +49,7 @@ public record ResourceId(String namespace, String path) {
         return validNamespaceChar(c) || c == '/';
     }
 
+    // Where the effect is inside an fxpack.
     public String fxEntryPath() {
         return "assets/" + namespace + "/fx/" + path + ".fx";
     }

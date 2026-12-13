@@ -143,6 +143,8 @@ public final class TimelineParser {
             channels.add(segments);
         }
 
+        // Expression clips are saved per axis. Older files have one expression per axis (modes[axis] == 1 turns it on)
+        // that is read as a clip lasting the whole timeline.
         List<List<AnimatedProperty.ExprClip>> exprClips = new ArrayList<>();
         NbtTag.ListTag exprAxes = tag.getList("exprClips");
         NbtTag.ListTag legacyModes = tag.getList("modes");
@@ -224,6 +226,7 @@ public final class TimelineParser {
         };
     }
 
+    // Object ids are saved as four ints in the NBT, or as a string.
     static String uuid(NbtTag tag) {
         if (tag instanceof NbtTag.IntArrayTag(int[] a) && a.length >= 4) {
             long most = ((long) a[0] << 32) | (a[1] & 0xFFFFFFFFL);

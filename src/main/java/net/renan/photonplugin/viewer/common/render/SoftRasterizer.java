@@ -1,6 +1,7 @@
 package net.renan.photonplugin.viewer.common.render;
 
 import net.renan.photonplugin.viewer.common.model.BlendMode;
+import net.renan.photonplugin.viewer.common.render.texture.TintCache;
 import net.renan.photonplugin.viewer.common.render.texture.TintedTexture;
 
 import java.awt.*;
@@ -30,12 +31,18 @@ public final class SoftRasterizer implements Rasterizer {
     private static final Composite ADD = new FastComposite(FastComposite.Mode.ADD);
     private static final Composite MULTIPLY = new FastComposite(FastComposite.Mode.MULTIPLY);
     private static final Composite SOFT_ADD = new FastComposite(FastComposite.Mode.SOFT_ADD);
+    // Portal coverage: the most alpha any mask fragment draws, kept by max-blending the alpha as grey into a cleared frame
+    private static final BlendMode COVERAGE = new BlendMode(true, BlendMode.Factor.ONE, BlendMode.Factor.ONE,
+            BlendMode.Factor.ONE, BlendMode.Factor.ONE, BlendMode.Equation.MAX);
+    private static final int PORTAL_SLOTS = 9;
     private static ThreadPoolExecutor rasterPool;
 
     private final Map<BlendMode, TriRaster.Plan> plans = new HashMap<>();
     private final TriRaster.Clip clip = new TriRaster.Clip();
     private final List<TriRaster.Job> jobs = new ArrayList<>();
     private final int rasterWorkers = defaultRasterWorkers();
+    private final byte[][] portalPlanes = new byte[PORTAL_SLOTS][];
+    private final boolean[] portalOpened = new boolean[PORTAL_SLOTS];
     private long jobArea;
     private BufferedImage frame;
     private int[] pixels;
@@ -43,6 +50,13 @@ public final class SoftRasterizer implements Rasterizer {
     private float[] clipped;
     private int width;
     private int height;
+    private TriRaster.Plan coveragePlan;
+    private Portal portal = Portal.NONE;
+    private int portalId;
+    private float portalCutoff;
+    private boolean portalInside;
+    private int[] portalBackup;
+    private Graphics2D discard;
 
     private static int defaultRasterWorkers() {
         int configured = Integer.getInteger(RASTER_WORKERS_PROPERTY, -1);
@@ -57,6 +71,10 @@ public final class SoftRasterizer implements Rasterizer {
             rasterPool.allowCoreThreadTimeOut(true);
         }
         return rasterPool;
+    }
+
+    private static int slot(int id) {
+        return Math.max(0, Math.min(PORTAL_SLOTS - 1, id));
     }
 
     @Override
@@ -88,8 +106,19 @@ public final class SoftRasterizer implements Rasterizer {
         if (clip.n == 0) {
             return;
         }
-        TriRaster.Plan plan = blend.isStandardAlpha() ? null : plans.computeIfAbsent(blend, TriRaster.Plan::new);
-        TriRaster.Job job = TriRaster.tile(clip, placement, texture.tint(), texture.width(), texture.height(),
+        TriRaster.Plan plan;
+        TintCache.Tint tint;
+        if (portal == Portal.MASK) {
+            if (coveragePlan == null) {
+                coveragePlan = new TriRaster.Plan(COVERAGE, true);
+            }
+            plan = coveragePlan;
+            tint = texture.tint().coverage();
+        } else {
+            plan = blend.isStandardAlpha() ? null : plans.computeIfAbsent(blend, TriRaster.Plan::new);
+            tint = texture.tint();
+        }
+        TriRaster.Job job = TriRaster.tile(clip, placement, tint, texture.width(), texture.height(),
                 texture.blurred(), plan);
         if (job != null) {
             jobs.add(job);
@@ -113,8 +142,105 @@ public final class SoftRasterizer implements Rasterizer {
 
     @Override
     public Graphics2D overlay() {
+        if (portal == Portal.MASK) {
+            // whatever a mask draws through Java2D has no coverage to give: it goes nowhere
+            if (discard == null) {
+                discard = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics();
+            }
+            return discard;
+        }
         flush();
         return g2;
+    }
+
+    @Override
+    public boolean drawsPortals() {
+        return true;
+    }
+
+    @Override
+    public void beginPortalMask(int id, float cutoff) {
+        endOpenPortal();
+        flush();
+        portalBackup = backup();
+        Arrays.fill(pixels, 0);
+        portal = Portal.MASK;
+        portalId = slot(id);
+        portalCutoff = cutoff;
+    }
+
+    @Override
+    public void endPortalMask() {
+        if (portal != Portal.MASK) {
+            return;
+        }
+        flush();
+        byte[] plane = plane(portalId);
+        for (int i = 0; i < plane.length; i++) {
+            // the coverage is the 8-bit alpha, compared as GL reads it back
+            if ((pixels[i] & 0xFF) / 255f > portalCutoff) {
+                plane[i] = 1;
+            }
+        }
+        System.arraycopy(portalBackup, 0, pixels, 0, pixels.length);
+        portal = Portal.NONE;
+    }
+
+    @Override
+    public void beginPortalContent(int id, boolean inside) {
+        endOpenPortal();
+        flush();
+        portalBackup = backup();
+        portal = Portal.CONTENT;
+        portalId = slot(id);
+        portalInside = inside;
+    }
+
+    @Override
+    public void endPortalContent() {
+        if (portal != Portal.CONTENT) {
+            return;
+        }
+        flush();
+        byte[] plane = portalOpened[portalId] ? portalPlanes[portalId] : null;
+        // what the content drew stays only where the portal is (inside) or is not (outside) open
+        for (int i = 0; i < pixels.length; i++) {
+            boolean open = plane != null && plane[i] != 0;
+            if (open != portalInside) {
+                pixels[i] = portalBackup[i];
+            }
+        }
+        portal = Portal.NONE;
+    }
+
+    private void endOpenPortal() {
+        if (portal == Portal.MASK) {
+            endPortalMask();
+        } else if (portal == Portal.CONTENT) {
+            endPortalContent();
+        }
+    }
+
+    // A copy of the frame as it is, reusing the last buffer
+    private int[] backup() {
+        int[] copy = portalBackup != null && portalBackup.length == pixels.length ? portalBackup
+                : new int[pixels.length];
+        System.arraycopy(pixels, 0, copy, 0, pixels.length);
+        return copy;
+    }
+
+    // The plane of a portal id for this frame: cleared the first time a mask of it is read, kept until the next frame
+    private byte[] plane(int id) {
+        byte[] plane = portalPlanes[id];
+        if (plane == null || plane.length != pixels.length) {
+            plane = portalPlanes[id] = new byte[pixels.length];
+            portalOpened[id] = false;
+        }
+        if (!portalOpened[id]) {
+            Arrays.fill(plane, (byte) 0);
+            portalOpened[id] = true;
+        }
+        return plane;
     }
 
     @Override
@@ -126,6 +252,8 @@ public final class SoftRasterizer implements Rasterizer {
     }
 
     private void abandon() {
+        portal = Portal.NONE;
+        Arrays.fill(portalOpened, false);
         jobs.clear();
         jobArea = 0;
         clipped = null;
@@ -241,4 +369,7 @@ public final class SoftRasterizer implements Rasterizer {
             throw new IllegalStateException(error);
         }
     }
+
+    // Stencil portals: while a mask or a content pass draws, `portalBackup` holds the frame as it was before it
+    private enum Portal {NONE, MASK, CONTENT}
 }

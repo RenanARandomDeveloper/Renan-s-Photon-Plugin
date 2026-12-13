@@ -146,6 +146,11 @@ final class TimelineSim {
             }
         }
         lastControlled = controlled;
+        // A restart resets the whole subtree (gates included), so every restart of the pass comes before any gate is
+        // set: gated first, a child would be switched back on for a tick by its parent's control clip restarting it
+        // (Photon TimelinePlayer).
+        List<SceneNode> gatedNodes = new ArrayList<>();
+        List<boolean[]> gateStates = new ArrayList<>();
         for (String id : controlled) {
             SceneNode node = scene.node(id);
             if (node == null) {
@@ -202,7 +207,11 @@ final class TimelineSim {
             boolean drainingNow = controlClip == null && draining.contains(id);
             boolean alive = hasControl ? controlClip != null || drainingNow : (!hasActivator || activatorActive);
             boolean visible = !hasActivator || activatorActive;
-            gate(node, alive, alive && visible);
+            gatedNodes.add(node);
+            gateStates.add(new boolean[]{alive, alive && visible});
+        }
+        for (int i = 0; i < gatedNodes.size(); i++) {
+            gate(gatedNodes.get(i), gateStates.get(i)[0], gateStates.get(i)[1]);
         }
         if (!live) {
             return;

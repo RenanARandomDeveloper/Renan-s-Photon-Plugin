@@ -34,6 +34,8 @@ final class ForgeRenderParser {
         return new TextureMaterial(ForgeTextures.GLOW, new float[]{0, 0, 0}, true, discard, 0);
     }
 
+    // Photon's default glow texture is a file of the game that is not available here, so a generated soft glow takes
+    // its place.
     static IMaterial textureMaterial(String ref, float discard, ForgeScene scene) {
         String normalized = normalizeRef(ref);
         if (normalized.isEmpty() || normalized.equals("minecraft:textures/particle/glow.png")) {
@@ -49,6 +51,9 @@ final class ForgeRenderParser {
         return new TextureMaterial(normalized, new float[]{0, 0, 0}, true, discard, 0);
     }
 
+    // The material type is saved as a class name; only its simple name counts. A circle shader (or none) becomes a
+    // generated circle texture with the Radius uniform. Other shaders cannot run here: their first sampler texture is
+    // drawn instead, or a flat tinted quad when there is none.
     private static IMaterial readMaterial(CompoundTag wrapper, ForgeScene scene, IMaterial fallback) {
         String type = ForgeNbt.string(wrapper, "_type", "");
         int dot = type.lastIndexOf('.');
@@ -104,6 +109,8 @@ final class ForgeRenderParser {
         }
     }
 
+    // blendFunc is saved by name: anything with REVERSE is reverse subtract, a name starting with SUB is subtract, and
+    // an unknown name is add.
     private static BlendMode.Equation equation(CompoundTag c, BlendMode.Equation fallback) {
         String s = ForgeNbt.string(c, "blendFunc", null);
         if (s == null) {
@@ -123,6 +130,7 @@ final class ForgeRenderParser {
         };
     }
 
+    // An empty blendMode compound keeps the base blend mode.
     private static BlendMode readBlend(CompoundTag c, BlendMode base) {
         if (c.entries().isEmpty()) {
             return base;
@@ -166,6 +174,7 @@ final class ForgeRenderParser {
         }
     }
 
+    // The model reference can be nested in compounds, so the first string found is used.
     private static String firstString(NbtTag tag) {
         if (tag instanceof NbtTag.StringTag(String value)) {
             return value;

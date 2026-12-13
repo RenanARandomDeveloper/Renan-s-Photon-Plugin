@@ -14,6 +14,7 @@ import net.renan.photonplugin.viewer.neo.model.setting.motion.Physics;
 import net.renan.photonplugin.viewer.neo.parse.NbtValues;
 import net.renan.photonplugin.viewer.neo.parse.NumberFunctionParser;
 import net.renan.photonplugin.viewer.neo.parse.ParseUtil;
+import net.renan.photonplugin.viewer.neo.parse.ParseWarnings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,24 @@ public final class ParticleEmitterParser {
         cfg.duration = c.getInt("duration", 100);
         cfg.looping = c.getBoolean("looping", true);
         cfg.prewarm = c.getInt("prewarm", 0);
+        cfg.delayEmitter = !"Particle".equals(c.getString("delayMode", "Emitter"));
+        cfg.simulationSpeed = c.getFloat("simulationSpeed", 1f);
+        cfg.autoPrewarm = c.getBoolean("autoPrewarm", false);
+        cfg.playOnAwake = c.getBoolean("playOnAwake", true);
+        cfg.autoRandomSeed = c.getBoolean("autoRandomSeed", true);
+        cfg.randomSeed = switch (c.get("randomSeed")) {
+            case NbtTag.LongTag l -> l.value();
+            case NbtTag.IntTag i -> i.value();
+            case null, default -> 0L;
+        };
+        if (!cfg.playOnAwake) {
+            ParseWarnings.warn("FX viewer: an emitter has Play On Awake off, so it only plays when triggered; "
+                    + "the preview never triggers it");
+        }
+        if (!"Disabled".equals(c.getString("ringBufferMode", "Disabled"))) {
+            ParseWarnings.warn("FX viewer: Loop Until Replaced is not supported by the preview; "
+                    + "an emitter that reaches Max Particles stops emitting instead");
+        }
         cfg.simulationSpace = switch (c.getString("simulationSpace", "Local")) {
             case "World" -> ParticleEmitterConfig.SimulationSpace.WORLD;
             case "Custom" -> ParticleEmitterConfig.SimulationSpace.CUSTOM;
@@ -46,6 +65,9 @@ public final class ParticleEmitterParser {
         cfg.startSize = NumberFunctionParser.parse3(c.get("startSize"), 0.1, 0.1, 0.1);
         cfg.startRotation = NumberFunctionParser.parse3(c.get("startRotation"), 0, 0, 0);
         cfg.startColor = NumberFunctionParser.parse(c.get("startColor"), -1);
+        cfg.gravityModifier = NumberFunctionParser.parse(c.get("gravityModifier"), 0);
+        cfg.gravityMode = "Legacy".equals(c.getString("gravityMode", "Unity"))
+                ? ParticleEmitterConfig.GravityMode.LEGACY : ParticleEmitterConfig.GravityMode.UNITY;
 
         cfg.shape = ShapeParser.parseShapeSetting(c.getCompound("shape"));
         cfg.emission = parseEmission(c.getCompound("emission"));
@@ -63,7 +85,8 @@ public final class ParticleEmitterParser {
         cfg.rotationOverLifetime = new RotationOverLifetime(rot.getBoolean("_enable", false),
                 NumberFunctionParser.parse(rot.get("yaw"), 0), NumberFunctionParser.parse(rot.get("pitch"), 0),
                 NumberFunctionParser.parse(rot.get("roll"), 0),
-                ValueSpace.parse(rot.getString("space", "Local"), ValueSpace.LOCAL), rot.getString("customSpace", ""));
+                ValueSpace.parse(rot.getString("space", "Local"), ValueSpace.LOCAL), rot.getString("customSpace", ""),
+                RotationOverLifetime.Mode.parse(rot.getString("mode", "AngularVelocity")));
 
         NbtTag.CompoundTag cbs = c.getCompound("colorBySpeed");
         cfg.colorBySpeed = new ColorBySpeed(cbs.getBoolean("_enable", false),
@@ -76,7 +99,8 @@ public final class ParticleEmitterParser {
         NbtTag.CompoundTag rbs = c.getCompound("rotationBySpeed");
         cfg.rotationBySpeed = new RotationBySpeed(rbs.getBoolean("_enable", false),
                 NumberFunctionParser.parse(rbs.get("yaw"), 0), NumberFunctionParser.parse(rbs.get("pitch"), 0),
-                NumberFunctionParser.parse(rbs.get("roll"), 0), parseSpeedRange(rbs));
+                NumberFunctionParser.parse(rbs.get("roll"), 0), parseSpeedRange(rbs),
+                RotationOverLifetime.Mode.parse(rbs.getString("mode", "AngularVelocity")));
 
         NbtTag.CompoundTag vol = c.getCompound("velocityOverLifetime");
         cfg.velocityOverLifetime = new VelocityOverLifetime(vol.getBoolean("_enable", false),
@@ -87,6 +111,13 @@ public final class ParticleEmitterParser {
                 NumberFunctionParser.parse(vol.get("radial"), 0),
                 NumberFunctionParser.parse(vol.get("speedModifier"), 1),
                 ValueSpace.parse(vol.getString("space", "Local"), ValueSpace.LOCAL), vol.getString("customSpace", ""));
+
+        NbtTag.CompoundTag lvl = c.getCompound("limitVelocity");
+        cfg.limitVelocity = new LimitVelocity(lvl.getBoolean("_enable", false), lvl.getBoolean("separateAxes", false),
+                NumberFunctionParser.parse(lvl.get("limit"), 1), NumberFunctionParser.parse3(lvl.get("limitAxes"), 1, 1, 1),
+                ValueSpace.parse(lvl.getString("space", "Local"), ValueSpace.LOCAL), lvl.getString("customSpace", ""),
+                lvl.getFloat("dampen", 1f), NumberFunctionParser.parse(lvl.get("drag"), 0),
+                lvl.getBoolean("multiplyDragBySize", true), lvl.getBoolean("multiplyDragByVelocity", true));
 
         NbtTag.CompoundTag lights = c.getCompound("lights");
         cfg.lights = lights.has("_enable")
@@ -111,7 +142,12 @@ public final class ParticleEmitterParser {
         cfg.forceOverLifetime = new ForceOverLifetime(fol.getBoolean("_enable", false),
                 NumberFunctionParser.parse3(fol.get("force"), 0, 0, 0),
                 ValueSpace.parse(fol.getString("simulationSpace", "Local"), ValueSpace.LOCAL),
-                fol.getString("customSpace", ""));
+                fol.getString("customSpace", ""),
+                // a file saved by 2.2.12 without a mode integrates the force as an acceleration; the fixer stamps
+                // "Velocity" on the older ones
+                "Velocity".equals(fol.getString("mode", "Acceleration")) ? ForceOverLifetime.Mode.VELOCITY
+                        : ForceOverLifetime.Mode.ACCELERATION,
+                fol.getBoolean("randomized", false));
 
         NbtTag.CompoundTag ext = c.getCompound("externalForces");
         cfg.externalForces = new ExternalForces(ext.getBoolean("_enable", false),
@@ -121,10 +157,21 @@ public final class ParticleEmitterParser {
 
         NbtTag.CompoundTag noise = c.getCompound("noise");
         NbtTag.CompoundTag remap = noise.getCompound("remap");
-        cfg.noise = new Noise(noise.getBoolean("_enable", false), noise.getFloat("frequency", 1f),
-                parseNoiseQuality(noise.getString("quality", "Noise2D")), remap.getBoolean("_enable", false),
-                NumberFunctionParser.parse(remap.get("remapCurve"), 0.5), NumberFunctionParser.parse3(noise.get("position"), 0, 0, 0),
-                NumberFunctionParser.parse(noise.get("rotation"), 0), NumberFunctionParser.parse(noise.get("size"), 0));
+        // Photon's field defaults (what a v10 file without the key means); effects saved before 2.2.12 are stamped with
+        // legacy and the values the old noise used
+        NumberFunction identity = remapIdentity();
+        NumberFunction remapCurve = remap.has("remapCurve")
+                ? NumberFunctionParser.parse(remap.get("remapCurve"), 0.5) : identity;
+        cfg.noise = new Noise(noise.getBoolean("_enable", false), noise.getFloat("frequency", 0.5f),
+                parseNoiseQuality(noise.getString("quality", "Noise3D")), remap.getBoolean("_enable", false),
+                remapCurve, NumberFunctionParser.parse3(noise.get("position"), 1, 1, 1),
+                NumberFunctionParser.parse(noise.get("rotation"), 0), NumberFunctionParser.parse(noise.get("size"), 0),
+                noise.getBoolean("legacy", false), NumberFunctionParser.parse3(noise.get("strength"), 1, 1, 1),
+                NumberFunctionParser.parse(noise.get("scrollSpeed"), 0), noise.getBoolean("damping", true),
+                Math.max(1, Math.min(4, noise.getInt("octaves", 1))), noise.getFloat("octaveMultiplier", 0.5f),
+                noise.getFloat("octaveScale", 2f), remap.getBoolean("separateAxes", false),
+                remap.has("remapCurveY") ? NumberFunctionParser.parse(remap.get("remapCurveY"), 0.5) : identity,
+                remap.has("remapCurveZ") ? NumberFunctionParser.parse(remap.get("remapCurveZ"), 0.5) : identity);
 
         NbtTag.CompoundTag lbes = c.getCompound("lifetimeByEmitterSpeed");
         cfg.lifetimeByEmitterSpeed = new LifetimeByEmitterSpeed(lbes.getBoolean("_enable", false),
@@ -132,7 +179,32 @@ public final class ParticleEmitterParser {
 
         cfg.trails = BeamTrailParser.parseTrailsOnParticle(c.getCompound("trails"));
         cfg.subEmitters = parseSubEmitters(c.getCompound("subEmitters"));
+        cfg.triggers = parseTriggers(c.getCompound("triggers"));
         return cfg;
+    }
+
+    private static TriggersSetting parseTriggers(NbtTag.CompoundTag t) {
+        List<String> ids = new ArrayList<>();
+        NbtTag.ListTag refs = ParseUtil.resolveList(t, "colliders");
+        for (int i = 0; i < refs.size(); i++) {
+            String id = transformRefId(refs.get(i));
+            if (id != null && !id.isEmpty()) {
+                ids.add(id);
+            }
+        }
+        // an absent module stays off; a saved one with a missing action takes Photon's default (Inside kills)
+        return new TriggersSetting(t.getBoolean("_enable", false), ids,
+                triggerAction(t.getString("inside", "Kill")), triggerAction(t.getString("outside", "Ignore")),
+                triggerAction(t.getString("enter", "Ignore")), triggerAction(t.getString("exit", "Ignore")),
+                t.getFloat("radiusScale", 1f));
+    }
+
+    private static TriggersSetting.Action triggerAction(String name) {
+        return switch (name) {
+            case "Kill" -> TriggersSetting.Action.KILL;
+            case "Callback" -> TriggersSetting.Action.CALLBACK;
+            default -> TriggersSetting.Action.IGNORE;
+        };
     }
 
     private static SubEmittersSetting parseSubEmitters(NbtTag.CompoundTag s) {
@@ -142,6 +214,9 @@ public final class ParticleEmitterParser {
         for (int i = 0; i < emitters.size(); i++) {
             if (emitters.get(i) instanceof NbtTag.CompoundTag e) {
                 String fxLocation = e.getString("fxLocation", "");
+                // a Hierarchy target: the id of the object of this effect that is the template (a TransformRef)
+                String hierarchyTarget = "Hierarchy".equals(e.getString("targetType", "Resource"))
+                        ? transformRefId(e.get("hierarchyTarget")) : "";
                 SubEmitterDef.Event event = switch (e.getString("event", "Birth")) {
                     case "Birth" -> SubEmitterDef.Event.BIRTH;
                     case "Death" -> SubEmitterDef.Event.DEATH;
@@ -159,15 +234,40 @@ public final class ParticleEmitterParser {
                     case "Colliders" -> SubEmitterDef.Surface.COLLIDERS;
                     default -> SubEmitterDef.Surface.ANY;
                 };
+                // the current defaults (follow the parent, share the cap, per-particle inheritance); the data fixer
+                // stamps older entries with followParent = false and inheritMode = Emitter
                 defs.add(new SubEmitterDef(fxLocation.isEmpty() ? null : fxLocation, event,
                         NumberFunctionParser.parse(e.get("emitProbability"), 0), Math.max(1, e.getInt("tickInterval", 1)),
                         e.getBoolean("inheritColor", false), e.getBoolean("inheritSize", false),
                         e.getBoolean("inheritRotation", false), e.getBoolean("inheritLifetime", false),
                         e.getBoolean("inheritDuration", false),
-                        e.getBoolean("spawnAtContact", false), e.getBoolean("alignToNormal", false), surface));
+                        e.getBoolean("spawnAtContact", false), e.getBoolean("alignToNormal", false), surface,
+                        hierarchyTarget.isEmpty() ? null : hierarchyTarget, e.getBoolean("followParent", true),
+                        e.getBoolean("alignToVelocity", false), e.getBoolean("shareMaxParticles", true),
+                        !"Emitter".equals(e.getString("inheritMode", "Particle")), e.getBoolean("legacyDuration", false)));
             }
         }
         return new SubEmittersSetting(s.getBoolean("_enable", false), defs);
+    }
+
+    // A TransformRef is saved as the transform's id, as a string (or a compound holding it)
+    private static String transformRefId(NbtTag tag) {
+        if (tag instanceof NbtTag.StringTag(String value)) {
+            return value;
+        }
+        if (tag instanceof NbtTag.IntArrayTag(int[] v) && v.length == 4) {
+            // a UUID in Minecraft's int-array form
+            return new java.util.UUID(((long) v[0] << 32) | (v[1] & 0xFFFFFFFFL), ((long) v[2] << 32) | (v[3] & 0xFFFFFFFFL)).toString();
+        }
+        if (tag instanceof NbtTag.CompoundTag compound) {
+            for (String key : new String[]{"transformId", "id", "value"}) {
+                String id = compound.getString(key, "");
+                if (!id.isEmpty()) {
+                    return id;
+                }
+            }
+        }
+        return "";
     }
 
     private static Physics parsePhysics(NbtTag.CompoundTag phys) {
@@ -256,6 +356,12 @@ public final class ParticleEmitterParser {
         return ids;
     }
 
+    // Unity's default remap: the field passes through unchanged
+    private static NumberFunction remapIdentity() {
+        return new NumberFunction.Curve(-1f, 1f, List.of(new net.renan.photonplugin.viewer.common.math.CurveSegment(
+                0f, 0f, 1f / 3f, 1f / 3f, 2f / 3f, 2f / 3f, 1f, 1f)));
+    }
+
     private static Noise.Quality parseNoiseQuality(String s) {
         return switch (s) {
             case "Noise1D", "NOISE_1D" -> Noise.Quality.NOISE_1D;
@@ -273,11 +379,14 @@ public final class ParticleEmitterParser {
         List<EmissionSetting.Burst> bursts = new ArrayList<>();
         for (int i = 0; i < burstsList.size(); i++) {
             if (burstsList.get(i) instanceof NbtTag.CompoundTag b) {
-                bursts.add(new EmissionSetting.Burst(b.getInt("time", 0), NumberFunctionParser.parse(b.get("count"), 50),
-                        b.getInt("cycles", 1), Math.max(1, b.getInt("interval", 1)), b.getFloat("probability", 1)));
+                bursts.add(new EmissionSetting.Burst(b.getFloat("time", 0f), NumberFunctionParser.parse(b.get("count"), 50),
+                        b.getInt("cycles", 1), b.getFloat("interval", 1f), b.getFloat("probability", 1)));
             }
         }
-        return new EmissionSetting(rate, distanceRate, mode, bursts);
+        EmissionSetting.DistanceMode distanceMode = "Spacing".equals(e.getString("distanceMode", "Density"))
+                ? EmissionSetting.DistanceMode.SPACING : EmissionSetting.DistanceMode.DENSITY;
+        // saves from before the module toggle have no "_enable" and stay on
+        return new EmissionSetting(e.getBoolean("_enable", true), rate, distanceRate, distanceMode, mode, bursts);
     }
 
     private static LightEmission parseLightEmission(NbtTag.CompoundTag le) {

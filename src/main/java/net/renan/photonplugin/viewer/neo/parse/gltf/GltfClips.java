@@ -11,6 +11,8 @@ final class GltfClips {
     private GltfClips() {
     }
 
+    // Each glTF animation becomes a clip. Channels are skipped when they target something that is not translation,
+    // rotation or scale (morph weights, for instance), or a node that is not in the skeleton.
     static List<AnimationClip> read(GltfDocument doc, Map<Integer, Integer> nodeToSkeletonSlot) {
         List<AnimationClip> clips = new ArrayList<>();
         List<Object> animations = doc.list("animations");

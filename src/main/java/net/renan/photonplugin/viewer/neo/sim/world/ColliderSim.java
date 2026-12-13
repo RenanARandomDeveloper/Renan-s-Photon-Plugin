@@ -167,6 +167,27 @@ public final class ColliderSim {
                 }
                 target = ColliderTarget.sphere(index, this, trigger, center.x, center.y, center.z, radius);
             }
+            case CAPSULE -> {
+                // Round around its axis under a non-uniform scale: the radius follows the larger of the two other axes,
+                // the length follows the axis' own scale (height counts both caps)
+                Vec3 axis = switch (config.direction()) {
+                    case X -> x;
+                    case Y -> y;
+                    case Z -> z;
+                };
+                double perpScale = switch (config.direction()) {
+                    case X -> Math.max(y.length(), z.length());
+                    case Y -> Math.max(x.length(), z.length());
+                    case Z -> Math.max(x.length(), y.length());
+                };
+                double radius = config.radius() * perpScale;
+                if (!(radius > 0) || !Double.isFinite(radius)) {
+                    return null;
+                }
+                double halfLength = Math.max(0.0, config.height() * 0.5 * axis.length() - radius);
+                target = ColliderTarget.capsule(index, this, trigger, center.x, center.y, center.z, axis.x, axis.y, axis.z,
+                        halfLength, radius);
+            }
             default -> {
                 Vec3 size = config.size();
                 target = ColliderTarget.box(index, this, trigger, center.x, center.y, center.z,

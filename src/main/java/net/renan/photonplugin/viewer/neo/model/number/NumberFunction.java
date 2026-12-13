@@ -68,6 +68,23 @@ public sealed interface NumberFunction {
         }
     }
 
+    // A colour picked at a random position along one gradient (Photon's gradient_random_color)
+    record GradientRandomColor(Gradient gradient) implements NumberFunction {
+        private static float position(DoubleSupplier lerp) {
+            return (float) Math.max(0.0, Math.min(1.0, lerp.getAsDouble()));
+        }
+
+        @Override
+        public double get(double t, DoubleSupplier lerp) {
+            return gradient.getColor(position(lerp));
+        }
+
+        @Override
+        public void sampleRgba(double t, DoubleSupplier lerp, float[] out) {
+            System.arraycopy(gradient.getRgba(position(lerp)), 0, out, 0, 4);
+        }
+    }
+
     record RandomGradientColor(Gradient gradientA, Gradient gradientB) implements NumberFunction {
         @Override
         public double get(double t, DoubleSupplier lerp) {
@@ -110,21 +127,36 @@ public sealed interface NumberFunction {
         }
     }
 
-    record Curve(float lower, float upper, List<CurveSegment> segments) implements NumberFunction {
+    record Curve(float lower, float upper, List<CurveSegment> segments, CurveSegment.Wrap preWrap,
+                 CurveSegment.Wrap postWrap) implements NumberFunction {
+        public Curve(float lower, float upper, List<CurveSegment> segments) {
+            this(lower, upper, segments, CurveSegment.Wrap.CLAMP, CurveSegment.Wrap.CLAMP);
+        }
+
         @Override
         public double get(double t, DoubleSupplier lerp) {
-            float curveY = CurveSegment.evaluateCurveY(segments, (float) t);
+            float curveY = CurveSegment.evaluateCurveY(segments, (float) t, preWrap, postWrap);
             return lower + (upper - lower) * curveY;
         }
     }
 
-    record RandomCurve(float lower, float upper, List<CurveSegment> segmentsA, List<CurveSegment> segmentsB)
+    // envelope: the band between the two curves (what effects saved before 2.2.12 do); otherwise the value blends
+    // from curve A to curve B as Unity's "random between two curves" does
+    record RandomCurve(float lower, float upper, List<CurveSegment> segmentsA, List<CurveSegment> segmentsB,
+                       CurveSegment.Wrap preWrap, CurveSegment.Wrap postWrap, boolean envelope)
             implements NumberFunction {
+        public RandomCurve(float lower, float upper, List<CurveSegment> segmentsA, List<CurveSegment> segmentsB) {
+            this(lower, upper, segmentsA, segmentsB, CurveSegment.Wrap.CLAMP, CurveSegment.Wrap.CLAMP, false);
+        }
+
         @Override
         public double get(double t, DoubleSupplier lerp) {
-            float a = CurveSegment.evaluateCurveY(segmentsA, (float) t);
-            float b = CurveSegment.evaluateCurveY(segmentsB, (float) t);
-            float randomY = a == b ? a : (float) (Math.min(a, b) + lerp.getAsDouble() * Math.abs(a - b));
+            float a = CurveSegment.evaluateCurveY(segmentsA, (float) t, preWrap, postWrap);
+            float b = CurveSegment.evaluateCurveY(segmentsB, (float) t, preWrap, postWrap);
+            // equal curves never drew a random value; seeded streams stay in step
+            float randomY = a == b ? a : envelope
+                    ? (float) (Math.min(a, b) + lerp.getAsDouble() * Math.abs(a - b))
+                    : (float) (a + lerp.getAsDouble() * (b - a));
             return lower + (upper - lower) * randomY;
         }
     }

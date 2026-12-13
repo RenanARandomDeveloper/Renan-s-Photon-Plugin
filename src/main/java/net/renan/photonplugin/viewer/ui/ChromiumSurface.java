@@ -58,14 +58,14 @@ final class ChromiumSurface implements PreviewSurface {
     private final boolean allowSoftware;
     private final String hint = L10N.t("plugin.photon.resourcemenu.fx.viewer.controls_hint");
     private final String badge = L10N.t("plugin.photon.resourcemenu.fx.viewer.paused_badge");
-    private volatile boolean loaded;
-    // written on the Chromium thread, read on the event thread
-    private volatile long gpuTimeMicros = GPU_PENDING;
-    private volatile boolean gpuTimeApproximate;
     private final Timer startTimeout = new Timer(START_TIMEOUT_MILLIS,
             e -> fail("the page did not start in time (page " + pageState() + ")", true));
     private final Timer frameTimeout = new Timer(FRAME_TIMEOUT_MILLIS, e -> fail("no frame reached the page", true));
     private final Timer pageWatch = new Timer(WATCH_MILLIS, e -> checkPage());
+    private volatile boolean loaded;
+    // written on the Chromium thread, read on the event thread
+    private volatile long gpuTimeMicros = GPU_PENDING;
+    private volatile boolean gpuTimeApproximate;
     private long shownAt = System.nanoTime();
     private String message;
     private boolean paused;
@@ -74,13 +74,6 @@ final class ChromiumSurface implements PreviewSurface {
     private boolean showsScene;
     private boolean drawn;
     private volatile boolean finished;
-
-    // retryable: the failure may be gone the next time (a page that did not come up or stopped), as opposed to one that
-    // will come again (this GPU has no WebGL2).
-    @FunctionalInterface
-    interface Failure {
-        void accept(String reason, boolean retryable);
-    }
 
     ChromiumSurface(PreviewCamera camera, String message, boolean allowSoftware, Failure failed) {
         this.message = message;
@@ -336,5 +329,12 @@ final class ChromiumSurface implements PreviewSurface {
                 failed.accept(reason, retryable);
             }
         });
+    }
+
+    // retryable: the failure may be gone the next time (a page that did not come up or stopped), as opposed to one that
+    // will come again (this GPU has no WebGL2).
+    @FunctionalInterface
+    interface Failure {
+        void accept(String reason, boolean retryable);
     }
 }

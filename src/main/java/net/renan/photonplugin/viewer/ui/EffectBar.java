@@ -9,6 +9,8 @@ import java.awt.event.ItemEvent;
 import java.util.List;
 import java.util.function.Consumer;
 
+// The list of the effects inside an fxpack; it is only visible while the previewed file is one. "updating" keeps the
+// list being refilled from counting as the user choosing an effect.
 @SuppressWarnings("serial")
 final class EffectBar extends JPanel {
     private final JComboBox<FxPackArchive.Effect> selector = new JComboBox<>();

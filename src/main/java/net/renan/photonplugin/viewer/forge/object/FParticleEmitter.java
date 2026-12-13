@@ -18,6 +18,7 @@ public final class FParticleEmitter extends FEmitter {
     public final PerlinNoise noiseGen = new PerlinNoise(0);
 
     private final Map<Object, ArrayDeque<FParticle>> particles = new LinkedHashMap<>();
+    // Particles emitted during an update wait here, and join the live ones once all the emission is done.
     private final ArrayDeque<FParticle> waitToAdded = new ArrayDeque<>();
     private final Map<String, FExpr> expressions = new HashMap<>();
 
@@ -58,6 +59,7 @@ public final class FParticleEmitter extends FEmitter {
 
     @Override
     public void update() {
+        // Max Particles counts the ones that are waiting too.
         int available = config.maxParticles - getParticleAmount();
         if (!removed && getParticleAmount() < config.maxParticles) {
             available = Math.min(emissionCount(age, t), available);
@@ -85,6 +87,9 @@ public final class FParticleEmitter extends FEmitter {
         baseUpdate();
     }
 
+    // In Exacting mode the decimal part of the rate adds one particle every 1 / decimal ticks; otherwise it is the
+    // chance of one more. A burst fires when the age reaches its time and then every interval; with 0 cycles it never
+    // stops, otherwise it stops after that many.
     private int emissionCount(int emitterAge, float t) {
         ForgeConfig.EmissionCfg e = config.emission;
         double result = e.rate.get(t, particleRandom::nextFloat);

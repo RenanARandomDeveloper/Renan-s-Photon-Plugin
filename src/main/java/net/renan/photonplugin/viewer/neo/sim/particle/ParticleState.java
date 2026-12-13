@@ -18,10 +18,22 @@ public final class ParticleState {
     public final Vec3 currentSize = new Vec3(1, 1, 1);
     public final Vec3 initialRotationRad = new Vec3();
     public final Vec3 currentRotationRad = new Vec3();
+    // Angular-velocity rotation integrated over the particle's life (radians); the outer one is for a rotation over
+    // lifetime in World/Custom space, which turns the particle around the space's axes instead of its own
+    public final Vec3 accumRotRad = new Vec3();
+    public final Vec3 accumOuterRotRad = new Vec3();
+    public final Vec3 accumOuterRotPrevRad = new Vec3();
     public final MemRandom mem;
+    // The same, in the simulation space (before the space's matrix): what a trail that follows the space records
+    public final Vec3 simPosition = new Vec3();
+    // The noise field where this particle stood when its last step began, and the velocity (blocks per tick, simulation
+    // space) it moved it by
+    public final Vec3 noiseField = new Vec3();
+    public final Vec3 noiseVelocity = new Vec3();
     // Snapshot of the previous tick (Photon's "origin" fields: localXo, sizeXo, rotationXo, ro/go/bo/ao). Drawing
     // interpolates it with the current state by the frame's partial tick.
     private final Vec3 originPosition = new Vec3();
+    private final Vec3 originSimPosition = new Vec3();
     private final Vec3 originSize = new Vec3(1, 1, 1);
     private final Vec3 originRotationRad = new Vec3();
     public SpawnFrame frame;
@@ -43,6 +55,11 @@ public final class ParticleState {
     long contactTarget = -1;
     long[] triggers;
     int triggerCount;
+    // the Triggers module's own bookkeeping: the colliders the particle was inside at the last tick, and where it was
+    long[] moduleTriggers = new long[0];
+    int moduleTriggerCount;
+    boolean hasTriggerPrev;
+    double triggerPrevX, triggerPrevY, triggerPrevZ;
     byte stuckKind = -1;
     long stuckKey;
     float stuckX, stuckY, stuckZ, stuckNx, stuckNy, stuckNz, stuckHx, stuckHy, stuckHz;
@@ -64,6 +81,7 @@ public final class ParticleState {
     // every tick and when the particle is born.
     public void syncOrigin() {
         originPosition.set(position);
+        originSimPosition.set(simPosition);
         originSize.set(currentSize);
         originRotationRad.set(currentRotationRad);
         originColor = currentColor;
@@ -72,6 +90,10 @@ public final class ParticleState {
     // Like Photon's getSimPosWithoutNoise, a removed particle no longer interpolates: it stays where it ended.
     public Vec3 positionAt(float partial) {
         return removed ? position.copy() : originPosition.copy().lerp(position, partial);
+    }
+
+    public Vec3 simPositionAt(float partial) {
+        return removed ? simPosition.copy() : originSimPosition.copy().lerp(simPosition, partial);
     }
 
     public Vec3 sizeAt(float partial) {

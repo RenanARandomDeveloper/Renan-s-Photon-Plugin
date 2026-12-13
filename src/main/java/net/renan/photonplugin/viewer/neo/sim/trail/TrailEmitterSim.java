@@ -12,9 +12,7 @@ import net.renan.photonplugin.viewer.neo.sim.SceneNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.function.DoubleUnaryOperator;
-import java.util.function.IntSupplier;
-import java.util.function.Supplier;
+import java.util.function.*;
 
 public final class TrailEmitterSim {
     private static final int MAX_COLOR_STEPS = 4;
@@ -27,6 +25,8 @@ public final class TrailEmitterSim {
     private final boolean standalone;
     private final PartialValue<Vec3> headPosition;
     private final List<Tail> rawTails = new ArrayList<>();
+    // Window lifetime mode: the path is recorded with a clock and what shows is the last `window` ticks
+    private final TrailHistory history = new TrailHistory();
     private TrailConfig config;
     private Supplier<Float> lifetimeSupplier;
     private Supplier<Float> widthMultiplier;
@@ -40,6 +40,20 @@ public final class TrailEmitterSim {
     private float age;
     private SceneNode node;
     private List<Tail> tails = rawTails;
+    private BooleanSupplier windowModeSupplier = () -> config.lifetimeWindow;
+    private Supplier<Float> maxRetentionSupplier;
+    private boolean windowActive;
+    private float tickWindow = -1;
+    private float frameStartWindow = -1;
+    private float frameStartClock;
+    private boolean recordPending = true;
+    private boolean windowVisible;
+    // a trail that follows a Local / Custom simulation space is recorded in that space and drawn through localToWorld
+    private UnaryOperator<Vec3> worldToLocal;
+    private UnaryOperator<Vec3> localToWorld;
+    private PartialValue<Vec3> simHead;
+    // Ribbon strips take their points from the live particles each frame instead of recording a path
+    private Consumer<Float> ribbonPreparer;
 
     public TrailEmitterSim(TrailConfig config, Transform sceneTransform, Random random) {
         this.config = config;
@@ -134,6 +148,54 @@ public final class TrailEmitterSim {
         this.lifetimeSupplier = supplier;
     }
 
+    public void setWindowModeSupplier(BooleanSupplier supplier) {
+        this.windowModeSupplier = supplier;
+    }
+
+    /**
+     * An upper bound of the lifetime over the trail's life: the window's samples are kept this long.
+     */
+    public void setMaxRetentionSupplier(Supplier<Float> supplier) {
+        this.maxRetentionSupplier = supplier;
+    }
+
+    // simHead: the head already in the simulation space (a particle knows it; converting its world position with the
+    // current matrix would smear the interpolation when the space moves between two ticks)
+    public void setLocalSpace(UnaryOperator<Vec3> worldToLocal, UnaryOperator<Vec3> localToWorld, PartialValue<Vec3> simHead) {
+        this.worldToLocal = worldToLocal;
+        this.localToWorld = localToWorld;
+        this.simHead = simHead;
+    }
+
+    /**
+     * Makes this a ribbon strip: before each frame preparer fills in the points through {@link #setRibbonPoints}.
+     */
+    public void setRibbonPreparer(Consumer<Float> preparer) {
+        this.ribbonPreparer = preparer;
+        this.delay = 0;
+    }
+
+    // The strip's points, oldest first: width and colour over the trail are applied here
+    public void setRibbonPoints(List<RibbonPoint> points) {
+        rawTails.clear();
+        int total = points.size();
+        for (int i = 0; i < total; i++) {
+            RibbonPoint point = points.get(i);
+            float t = total > 1 ? i / (total - 1f) : 0f;
+            float width = (float) config.widthOverTrail.get(t, mem.of("trails-widthOverTrail")) * point.sizeFactor();
+            int trailColor = (int) Math.round(config.colorOverTrail.get(t, mem.of("trails-colorOverTrail")));
+            rawTails.add(new Tail(point.position(), 20f,
+                    point.rgba()[0] * ColorMath.red(trailColor) / 255f, point.rgba()[1] * ColorMath.green(trailColor) / 255f,
+                    point.rgba()[2] * ColorMath.blue(trailColor) / 255f, point.rgba()[3] * ColorMath.alpha(trailColor) / 255f,
+                    width));
+        }
+        tails = rawTails;
+    }
+
+    public boolean isRibbon() {
+        return ribbonPreparer != null;
+    }
+
     public void setWidthMultiplier(Supplier<Float> supplier) {
         this.widthMultiplier = supplier;
     }
@@ -203,7 +265,7 @@ public final class TrailEmitterSim {
 
     public boolean isAlive() {
         if (removed) {
-            return dieWhenAllTailsRemoved && !tails.isEmpty();
+            return dieWhenAllTailsRemoved && (windowActive ? windowVisible : !tails.isEmpty());
         }
         return true;
     }
@@ -235,6 +297,10 @@ public final class TrailEmitterSim {
     }
 
     public void tick(float dt) {
+        // each tick samples the head once, at its start (a tick in several steps would stamp the same head later)
+        frameStartClock = history.clock();
+        frameStartWindow = tickWindow;
+        recordPending = true;
         updateTick(dt);
         if (standalone) {
             age += dt;
@@ -253,12 +319,93 @@ public final class TrailEmitterSim {
     }
 
     private void update(float dt) {
-        updateTails(dt);
-        updateRawTailsProperties();
-        tails = config.smoothInterpolation ? generateSmoothPath(rawTails, config.minVertexDistance) : rawTails;
+        boolean window = windowModeSupplier.getAsBoolean();
+        if (window != windowActive) {
+            windowActive = window;
+            history.clear();
+            rawTails.clear();
+            tails = rawTails;
+            tickWindow = frameStartWindow = -1;
+            frameStartClock = 0f;
+            recordPending = true;
+            windowVisible = false;
+        }
+        if (windowActive) {
+            updateWindow(dt);
+        } else {
+            updateTails(dt);
+            updateRawTailsProperties();
+            tails = config.smoothInterpolation ? generateSmoothPath(rawTails, config.minVertexDistance) : rawTails;
+        }
         if (onUpdate != null) {
             onUpdate.run();
         }
+    }
+
+    private Vec3 historyHead(float partial) {
+        if (worldToLocal != null && simHead != null) {
+            return simHead.at(partial);
+        }
+        Vec3 world = headPosition.at(partial);
+        return worldToLocal != null ? worldToLocal.apply(world) : world;
+    }
+
+    private void updateWindow(float dt) {
+        float rawWindow = lifetimeSupplier.get();
+        float currentWindow = Float.isFinite(rawWindow) && rawWindow > 0f ? rawWindow : 0f;
+        tickWindow = currentWindow;
+        if (recordPending && !removed) {
+            history.record(historyHead(0f), config.minVertexDistance, currentWindow);
+        }
+        recordPending = false;
+        history.advance(dt);
+        float rawRetention = maxRetentionSupplier != null ? maxRetentionSupplier.get() : currentWindow;
+        float retention = Float.isFinite(rawRetention) && rawRetention > currentWindow ? rawRetention : currentWindow;
+        // retention runs from the frame start, where the drawn window ends at partial 0
+        history.evictOlderThan(retention + (history.clock() - frameStartClock));
+        windowVisible = currentWindow > 0f && history.hasSampleAtOrAfter(frameStartClock - currentWindow);
+    }
+
+    // The window as drawn at this fraction of the tick: the clock and the window length lerp between the start and the
+    // end of the tick, the live head ends the path, and the width / colour over the trail are applied to the result.
+    private List<Tail> projectWindowFrame(float partial) {
+        List<Tail> points = new ArrayList<>();
+        if (tickWindow < 0) {
+            return points;
+        }
+        float pt = Math.max(0f, Math.min(1f, partial));
+        float renderClock = frameStartClock + pt * Math.max(0f, history.clock() - frameStartClock);
+        float startWindow = frameStartWindow >= 0 ? frameStartWindow : tickWindow;
+        float window = startWindow + (tickWindow - startWindow) * pt;
+        history.projectFrame(renderClock, window, removed ? null : historyHead(partial), new TrailHistory.PointSink() {
+            public void add(float x, float y, float z, float life) {
+                points.add(new Tail(new Vec3(x, y, z), life, 1, 1, 1, 1, 0.2f));
+            }
+
+            public void replaceLast(float x, float y, float z, float life) {
+                Tail last = points.get(points.size() - 1);
+                last.position.set(x, y, z);
+                last.life = life;
+            }
+
+            public float lastDistanceSquared(float x, float y, float z) {
+                Vec3 p = points.get(points.size() - 1).position;
+                float dx = p.x - x, dy = p.y - y, dz = p.z - z;
+                return dx * dx + dy * dy + dz * dz;
+            }
+
+            public boolean isEmpty() {
+                return points.isEmpty();
+            }
+        });
+        updateProperties(points);
+        List<Tail> result = config.smoothInterpolation ? generateSmoothPath(points, config.minVertexDistance) : points;
+        if (localToWorld != null) {
+            for (Tail tail : result) {
+                tail.position.set(localToWorld.apply(tail.position));
+            }
+        }
+        return result;
     }
 
     // Ages the trail vertices and discards those with negative life. While the emitter has not been removed, the head
@@ -291,18 +438,22 @@ public final class TrailEmitterSim {
     }
 
     private void updateRawTailsProperties() {
-        int size = rawTails.size();
+        updateProperties(rawTails);
+    }
+
+    private void updateProperties(List<Tail> list) {
+        int size = list.size();
         if (size > 1) {
             for (int i = 0; i < size; i++) {
-                updateRawTrailProperties(i, size);
+                updateRawTrailProperties(list, i, size);
             }
         } else if (size == 1) {
-            updateRawTrailProperties(0, 2);
+            updateRawTrailProperties(list, 0, 2);
         }
     }
 
-    private void updateRawTrailProperties(int index, int size) {
-        Tail tail = rawTails.get(index);
+    private void updateRawTrailProperties(List<Tail> list, int index, int size) {
+        Tail tail = list.get(index);
         float t = ((float) index) / (size - 1);
 
         int color = (int) Math.round(config.colorOverTrail.get(t, mem.of("trails-colorOverTrail")));
@@ -360,19 +511,32 @@ public final class TrailEmitterSim {
     // does not "jump" from tick to tick. Empty while there is a delay or no vertex.
     public List<Segment> buildSegments(Vec3 cameraPos, float partial) {
         List<Segment> out = new ArrayList<>();
-        if (delay > 0 || tails.isEmpty()) {
+        if (ribbonPreparer != null) {
+            ribbonPreparer.accept(partial);
+        }
+        if (delay > 0) {
             return out;
         }
-        List<Tail> list = new ArrayList<>(tails);
-        Vec3 headPos = headPosition.at(partial);
-        boolean pushHead = true;
-        Vec3 lastPos = list.get(list.size() - 1).position;
-        if (lastPos.x == headPos.x && lastPos.y == headPos.y && lastPos.z == headPos.z) {
-            pushHead = false;
-        }
-        if (pushHead) {
-            Tail oldest = list.get(0);
-            list.add(new Tail(new Vec3(headPos), 100, oldest.r, oldest.g, oldest.b, oldest.a, oldest.width));
+        // a ribbon strip and a Window trail come already cut to this frame, head included
+        boolean fixedFrame = ribbonPreparer != null || windowActive;
+        List<Tail> list;
+        if (fixedFrame) {
+            list = ribbonPreparer != null ? new ArrayList<>(tails) : projectWindowFrame(partial);
+        } else {
+            if (tails.isEmpty()) {
+                return out;
+            }
+            list = new ArrayList<>(tails);
+            Vec3 headPos = headPosition.at(partial);
+            boolean pushHead = true;
+            Vec3 lastPos = list.get(list.size() - 1).position;
+            if (lastPos.x == headPos.x && lastPos.y == headPos.y && lastPos.z == headPos.z) {
+                pushHead = false;
+            }
+            if (pushHead) {
+                Tail oldest = list.get(0);
+                list.add(new Tail(new Vec3(headPos), 100, oldest.r, oldest.g, oldest.b, oldest.a, oldest.width));
+            }
         }
         int size = list.size();
         if (size < 2) {
@@ -381,7 +545,7 @@ public final class TrailEmitterSim {
 
         float lerpDur = 0;
         float t = 0;
-        if (rawTails.size() > 1) {
+        if (!fixedFrame && rawTails.size() > 1) {
             lerpDur = rawTails.get(1).life - rawTails.get(0).life;
             t = 1 - (rawTails.get(0).life + 1 - partial) / lerpDur;
         }
@@ -392,18 +556,20 @@ public final class TrailEmitterSim {
         for (int i = 0; i < size - 1; i++) {
             Tail tail = list.get(i);
             Tail nextTail = list.get(i + 1);
-            if (tail.life - partial < 0f && nextTail.life - partial < 0) {
-                continue;
-            }
-            float currT = tail.life / lerpDur;
-            float nextT = nextTail.life / lerpDur;
-            if (nextT < t) {
-                continue;
-            }
             Vec3 pos = new Vec3(tail.position);
             Vec3 next = nextTail.position;
-            if (lerpDur > 0 && currT <= t && t <= nextT) {
-                pos.lerp(next, (t - currT) / (nextT - currT));
+            if (!fixedFrame) {
+                if (tail.life - partial < 0f && nextTail.life - partial < 0) {
+                    continue;
+                }
+                float currT = tail.life / lerpDur;
+                float nextT = nextTail.life / lerpDur;
+                if (nextT < t) {
+                    continue;
+                }
+                if (lerpDur > 0 && currT <= t && t <= nextT) {
+                    pos.lerp(next, (t - currT) / (nextT - currT));
+                }
             }
             Vec3 vec = new Vec3(next).sub(pos);
             Vec3 toTail = new Vec3(pos).sub(cameraPos);
@@ -466,6 +632,9 @@ public final class TrailEmitterSim {
             }
         }
         return out;
+    }
+
+    public record RibbonPoint(Vec3 position, float[] rgba, float sizeFactor) {
     }
 
     public record Segment(Vec3 a, Vec3 b, Vec3 sideA, Vec3 sideB, float widthA, float widthB, int colorA,

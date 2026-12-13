@@ -7,6 +7,7 @@ public final class NbtValues {
     private NbtValues() {
     }
 
+    // A list with fewer than three numbers gives the fallback vector.
     public static Vec3 parseVec3(NbtTag.ListTag list, float fx, float fy, float fz) {
         if (list.size() < 3) {
             return new Vec3(fx, fy, fz);

@@ -13,6 +13,8 @@ import net.renan.photonplugin.viewer.neo.model.setting.motion.Physics;
 
 import java.util.Map;
 
+// Puts the values that timeline tracks animate (keyed by property path) on top of an object's config. The fields that
+// cannot be animated are copied as they are.
 public final class ConfigOverrides {
     private ConfigOverrides() {
     }
@@ -33,9 +35,14 @@ public final class ConfigOverrides {
         c.startColor = nf(ov, "startColor", c.startColor);
         c.duration = intv(ov, "duration", c.duration);
         c.prewarm = intv(ov, "prewarm", c.prewarm);
+        c.simulationSpeed = flt(ov, "simulationSpeed", c.simulationSpeed);
+        c.autoPrewarm = bool(ov, "autoPrewarm", c.autoPrewarm);
         c.maxParticles = intv(ov, "maxParticles", c.maxParticles);
         c.looping = bool(ov, "looping", c.looping);
-        c.emission = c.emission.withRates(nf(ov, "emission.emissionRate", null), nf(ov, "emission.distanceRate", null));
+        c.emission = c.emission.withRates(nf(ov, "emission.emissionRate", null), nf(ov, "emission.distanceRate", null))
+                .withEnable(bool(ov, "emission.enable", c.emission.enable()));
+        c.triggers = c.triggers.with(ov.containsKey("triggers.enable") ? bool(ov, "triggers.enable", c.triggers.enable()) : null,
+                ov.containsKey("triggers.radiusScale") ? flt(ov, "triggers.radiusScale", c.triggers.radiusScale()) : null);
         c.shape = c.shape.withTransform(nf3(ov, "shape.rotation", null), nf3(ov, "shape.scale", null),
                 nf3(ov, "shape.position", null));
 
@@ -59,10 +66,11 @@ public final class ConfigOverrides {
         RotationOverLifetime rol = c.rotationOverLifetime;
         c.rotationOverLifetime = new RotationOverLifetime(bool(ov, "rotationOverLifetime.enable", rol.enable()),
                 nf(ov, "rotationOverLifetime.yaw", rol.yaw()), nf(ov, "rotationOverLifetime.pitch", rol.pitch()),
-                nf(ov, "rotationOverLifetime.roll", rol.roll()), rol.space(), rol.customSpaceId());
+                nf(ov, "rotationOverLifetime.roll", rol.roll()), rol.space(), rol.customSpaceId(), rol.mode());
         ForceOverLifetime fol = c.forceOverLifetime;
         c.forceOverLifetime = new ForceOverLifetime(bool(ov, "forceOverLifetime.enable", fol.enable()),
-                nf3(ov, "forceOverLifetime.force", fol.force()), fol.space(), fol.customSpaceId());
+                nf3(ov, "forceOverLifetime.force", fol.force()), fol.space(), fol.customSpaceId(), fol.mode(),
+                fol.randomized());
         ColorOverLifetime col = c.colorOverLifetime;
         c.colorOverLifetime = new ColorOverLifetime(bool(ov, "colorOverLifetime.enable", col.enable()),
                 nf(ov, "colorOverLifetime.color", col.color()));
@@ -93,14 +101,17 @@ public final class ConfigOverrides {
         RotationBySpeed rbs = c.rotationBySpeed;
         c.rotationBySpeed = new RotationBySpeed(bool(ov, "rotationBySpeed.enable", rbs.enable()),
                 nf(ov, "rotationBySpeed.yaw", rbs.yaw()), nf(ov, "rotationBySpeed.pitch", rbs.pitch()),
-                nf(ov, "rotationBySpeed.roll", rbs.roll()), rbs.speedRange());
+                nf(ov, "rotationBySpeed.roll", rbs.roll()), rbs.speedRange(), rbs.mode());
         UvAnimation uv = c.uvAnimation;
         c.uvAnimation = new UvAnimation(bool(ov, "uvAnimation.enable", uv.enable()), uv.tilesX(), uv.tilesY(),
                 uv.animation(), nf(ov, "uvAnimation.frameOverTime", uv.frameOverTime()),
-                nf(ov, "uvAnimation.startFrame", uv.startFrame()), flt(ov, "uvAnimation.cycle", uv.cycle()));
+                nf(ov, "uvAnimation.startFrame", uv.startFrame()), flt(ov, "uvAnimation.cycle", uv.cycle()), uv.mode(),
+                uv.rowMode(), uv.rowIndex(), uv.timeMode(), uv.fps(), uv.speedRange(), uv.legacyChannels(),
+                uv.applyToUV0(), uv.sprites());
         c.noise = c.noise.with(boolOrNull(ov, "noise.enable"), fltOrNull(ov, "noise.frequency"),
                 nf3(ov, "noise.position", null), nf(ov, "noise.rotation", null), nf(ov, "noise.size", null));
 
+        // Light emission and the renderer are only rebuilt when one of their overridable keys is present.
         LightEmission le = c.lightEmission;
         if (le != null && (ov.containsKey("lightEmission.enable") || ov.containsKey("lightEmission.color")
                 || ov.containsKey("lightEmission.intensity") || ov.containsKey("lightEmission.range"))) {
@@ -118,18 +129,24 @@ public final class ConfigOverrides {
                 bool(ov, "trails.sizeAffectsLifetime", tr.sizeAffectsLifetime()),
                 bool(ov, "trails.inheritParticleColor", tr.inheritParticleColor()),
                 nf(ov, "trails.colorOverLifetime", tr.colorOverLifetime()), tr.trailType(), tr.trailConfig(),
-                tr.araConfig());
+                tr.araConfig(), tr.mode(), tr.lifetimeWindow(), bool(ov, "trails.worldSpace", tr.worldSpace()),
+                tr.ribbonCount(), bool(ov, "trails.attachRibbonsToTransform", tr.attachRibbonsToTransform()));
 
         ParticleRendererSetting r = c.renderer;
         if (r != null && (ov.containsKey("renderer.orderInLayer") || ov.containsKey("renderer.velocityScale")
-                || ov.containsKey("renderer.lengthScale"))) {
+                || ov.containsKey("renderer.lengthScale") || ov.containsKey("renderer.sortingLayer")
+                || ov.containsKey("renderer.sortingFudge") || ov.containsKey("renderer.sortByDistance"))) {
             RenderSettings rs = r.renderSettings();
             c.renderer = new ParticleRendererSetting(r.renderMode(), r.facingMode(), r.facingDirection(),
                     new RenderSettings(rs.layer(), intv(ov, "renderer.orderInLayer", rs.orderInLayer()),
-                            rs.vertexSorting()),
+                            rs.vertexSorting(), intv(ov, "renderer.sortingLayer", rs.sortingLayer()),
+                            bool(ov, "renderer.sortByDistance", rs.sortByDistance()),
+                            flt(ov, "renderer.sortingFudge", rs.sortingFudge()), rs.groups(), rs.emitterPos(),
+                            rs.owner(), rs.portal()),
                     flt(ov, "renderer.velocityScale", r.velocityScale()),
                     flt(ov, "renderer.lengthScale", r.lengthScale()), r.modelPivot(), r.modelSource(),
-                    r.materials(), r.shade());
+                    r.materials(), r.shade(), r.pivot(), r.cameraVelocityScale(), r.maxParticleSize(),
+                    r.freeformStretching(), r.rotateWithStretchDirection(), r.legacyStretch());
         }
         return c;
     }
@@ -242,7 +259,7 @@ public final class ConfigOverrides {
             return base;
         }
         return new ColliderConfig(base.shape(), base.size(), flt(ov, "radius", base.radius()),
-                bool(ov, "trigger", base.trigger()));
+                bool(ov, "trigger", base.trigger()), flt(ov, "height", base.height()), base.direction());
     }
 
     // Only recreates the UV animation when one of its overridable fields (enable, frameOverTime, startFrame, cycle) is
@@ -254,7 +271,9 @@ public final class ConfigOverrides {
         }
         return new UvAnimation(bool(ov, "uvAnimation.enable", base.enable()), base.tilesX(), base.tilesY(),
                 base.animation(), nf(ov, "uvAnimation.frameOverTime", base.frameOverTime()),
-                nf(ov, "uvAnimation.startFrame", base.startFrame()), flt(ov, "uvAnimation.cycle", base.cycle()));
+                nf(ov, "uvAnimation.startFrame", base.startFrame()), flt(ov, "uvAnimation.cycle", base.cycle()),
+                base.mode(), base.rowMode(), base.rowIndex(), base.timeMode(), base.fps(), base.speedRange(),
+                base.legacyChannels(), base.applyToUV0(), base.sprites());
     }
 
     private static NumberFunction nf(Map<String, Object> ov, String key, NumberFunction fallback) {

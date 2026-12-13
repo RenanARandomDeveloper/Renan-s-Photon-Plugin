@@ -14,6 +14,8 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 
+// The CPU surface: shows the frames of the SoftRasterizer in a Swing panel and turns mouse gestures into camera moves.
+// Dragging orbits, a right drag or Shift + drag pans, the wheel zooms and a double click resets the view.
 @SuppressWarnings("serial")
 final class RenderCanvas extends JPanel implements PreviewSurface {
     static final Color BACKGROUND = new Color(0x2b2f36);
@@ -124,6 +126,7 @@ final class RenderCanvas extends JPanel implements PreviewSurface {
         repaint();
     }
 
+    // A message replaces the frame; the paused badge and the controls hint are drawn over it.
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);

@@ -14,6 +14,9 @@ import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
+// The viewer's info and playback panel: restart, play / pause and stop, the playback time and seed fields, and readouts
+// (CPU, frame and GPU time, FPS, particles). The readouts are refreshed every 200 ms and not on every frame. The panel
+// can be collapsed, and its header has the restore-size and fullscreen buttons.
 @SuppressWarnings("serial")
 final class SceneInfoPanel extends JPanel {
     private static final long READOUT_PERIOD_NANOS = 200_000_000L;

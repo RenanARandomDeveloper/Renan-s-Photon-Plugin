@@ -10,6 +10,8 @@ import net.renan.photonplugin.viewer.neo.parse.gltf.GltfMeshParser;
 
 import java.util.*;
 
+// Keeps the skinned models that were loaded by reference, and for each model the baked animations by clip and frame
+// count.
 public final class SkinnedModelCache {
     private final AssetResolver resolver;
     private final PreviewDiagnostics diagnostics;

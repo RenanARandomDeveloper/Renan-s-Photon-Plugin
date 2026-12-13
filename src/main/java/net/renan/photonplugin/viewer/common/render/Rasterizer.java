@@ -40,5 +40,27 @@ public interface Rasterizer {
 
     Graphics2D overlay();
 
+    // Stencil portals, drawn before the frame's other triangles. A portal is opened by the triangles
+    // drawn between beginPortalMask and endPortalMask: nothing of them reaches the frame, they only mark the pixels
+    // where the alpha they draw is above cutoff (a later mask of the same id adds to it). The triangles drawn between
+    // beginPortalContent and endPortalContent only reach the pixels where portal id is open (inside) or is not (outside);
+    // id 0 stands for a portal that opened nowhere. Calls nest properly and the marks last until the next begin. A
+    // rasterizer that answers false to drawsPortals is not given any of these.
+    default boolean drawsPortals() {
+        return false;
+    }
+
+    default void beginPortalMask(int id, float cutoff) {
+    }
+
+    default void endPortalMask() {
+    }
+
+    default void beginPortalContent(int id, boolean inside) {
+    }
+
+    default void endPortalContent() {
+    }
+
     void present(Graphics2D out);
 }

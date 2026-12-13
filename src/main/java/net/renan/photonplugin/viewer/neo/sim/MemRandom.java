@@ -14,6 +14,7 @@ public final class MemRandom {
         this.random = random;
     }
 
+    // The first number asked for a key is remembered, so the same key always gets the same value during a run.
     public double get(Object key) {
         Double known = cache.get(key);
         if (known == null) {

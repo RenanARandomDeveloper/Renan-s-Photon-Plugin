@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 
+// Plays a light object: it lasts config.lifetime ticks (or loops), takes one random value at its first tick, and
+// samples its intensity, range and color over its life. sample() gives the scene lighting a light, or null while it
+// shows nothing.
 public final class LightSim {
     private final LightConfig authored;
     private final SceneNode node;
@@ -87,6 +90,8 @@ public final class LightSim {
         if (intensity <= 0 || range <= 0) {
             return null;
         }
+        // Flicker lowers the intensity by a noise made of three sine waves, offset by the light's random value so two
+        // lights do not flicker together.
         float flicker = Math.max(0f, Math.min(1f, config.flicker));
         if (flicker > 0) {
             float phase = Math.max(age, 0) / 20f * config.flickerSpeed + seed * 100f;
@@ -99,6 +104,7 @@ public final class LightSim {
         config.color.sampleRgba(t, rnd, rgba);
         Vec3 position = node.localToWorld().transformPosition(new Vec3());
         boolean spot = config.type == LightConfig.Type.SPOT;
+        // A spot light shines down its own local Y axis.
         Vec3 axis = spot ? node.localToWorld().transformDirection(new Vec3(0, -1, 0)).normalize() : new Vec3(0, -1, 0);
         float volumetric = 0f;
         if (config.volumetricEnable) {

@@ -10,6 +10,7 @@ final class FTileModules {
     private FTileModules() {
     }
 
+    // Speeds are multiplied by 20 (ticks per second) before they are compared with the speed range.
     static void updateSize(FTile tile) {
         ForgeConfig.ParticleCfg config = tile.config;
         if (config.sizeBySpeed.enable || config.sizeOverLifetime.enable || config.noise.enable) {
@@ -83,6 +84,7 @@ final class FTileModules {
         }
     }
 
+    // Particles are fully lit, unless the light module or bloom takes care of it.
     static void updateLight(FTile tile) {
         ForgeConfig.ParticleCfg config = tile.config;
         if (config.lights.enable || config.renderer.bloomEffect) {
@@ -92,6 +94,8 @@ final class FTileModules {
         tile.light = FUtil.FULL_BRIGHT;
     }
 
+    // Each particle has its own noise seed (see setupSeed). The remap curve is evaluated over the noise taken from
+    // -1..1 to 0..1.
     private static float noise(FTile tile, float t) {
         ForgeConfig.ParticleCfg config = tile.config;
         FParticleEmitter emitter = tile.emitter;

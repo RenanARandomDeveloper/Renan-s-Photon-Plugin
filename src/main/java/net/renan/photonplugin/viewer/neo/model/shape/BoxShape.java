@@ -15,6 +15,12 @@ public final class BoxShape implements EmitterShape {
     @Override
     public void sample(Random random, Vec3 scaleIn, EmissionContext context, ObjMesh mesh, Vec3 outLocalPos,
                        Vec3 outLocalVelocity) {
+        sample(random, scaleIn, context, mesh, outLocalPos, outLocalVelocity, null);
+    }
+
+    @Override
+    public void sample(Random random, Vec3 scaleIn, EmissionContext context, ObjMesh mesh, Vec3 outLocalPos,
+                       Vec3 outLocalVelocity, ShapeUv uv) {
         Vec3 half = new Vec3(Math.abs(scaleIn.x), Math.abs(scaleIn.y), Math.abs(scaleIn.z)).mul(0.5f);
         outLocalPos.set(
                 random.nextFloat() * 2 * half.x - half.x,
@@ -45,6 +51,13 @@ public final class BoxShape implements EmitterShape {
                 outLocalPos.x = random.nextFloat() > 0.5f ? half.x : -half.x;
                 outLocalPos.y = random.nextFloat() > 0.5f ? half.y : -half.y;
             }
+        }
+
+        if (uv != null) {
+            float u = half.x > 1e-6f ? 0.5f + outLocalPos.x / (2f * half.x) : 0.5f;
+            float v = half.z > 1e-6f ? 0.5f + outLocalPos.z / (2f * half.z)
+                    : (half.y > 1e-6f ? 0.5f + outLocalPos.y / (2f * half.y) : 0.5f);
+            uv.set(u, v, false);
         }
 
         outLocalVelocity.set(0, 0.05f, 0);

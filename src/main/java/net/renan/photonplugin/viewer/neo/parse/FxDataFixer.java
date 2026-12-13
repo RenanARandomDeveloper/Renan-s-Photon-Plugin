@@ -12,14 +12,22 @@ import java.util.function.UnaryOperator;
 // object config (and the config of its trails) gets the changes of all the versions after the one the file was saved
 // with. The tags are never edited in place: with() and without() build modified copies.
 public final class FxDataFixer {
-    // The newest format version. Version 4 only adds the optional timeline, and the version 5 change (modelLocation
-    // became a model source) is read directly by ModelSourceParser, so neither needs a fix in this class
-    public static final int CURRENT_VERSION = 5;
+    // The newest format version. Version 4 only adds the optional timeline, and the version 5 change
+    // (modelLocation became a model source) is read directly by ModelSourceParser, so neither needs a fix in this class.
+    // Versions 6 to 10 are the behaviour stamps of LegacyStamps: an effect saved by an older Photon gets the old mode of
+    // every module whose default changed, an effect saved by 2.2.12 keeps the new defaults
+    public static final int CURRENT_VERSION = 10;
 
     // Version 2 moved the single "material" of a config into its renderer, as a list of materials
     private static final int RENDERER_MATERIALS_VERSION = 2;
     // Version 3 stores the uvAnimation tiles as an int array [a, b] instead of a compound with "a" and "b"
     private static final int UV_TILES_VERSION = 3;
+    private static final int BEHAVIOUR_V6 = 6;
+    private static final int PHASE1_V7 = 7;
+    private static final int PHASE2_V8 = 8;
+    private static final int PHASE3_V9 = 9;
+    // Version 10: a random curve blends from its curve A to its curve B; older ones keep the band between them
+    private static final int RANDOM_CURVE_ENVELOPE_VERSION = 10;
 
     private FxDataFixer() {
     }
@@ -34,8 +42,22 @@ public final class FxDataFixer {
         if (fxObjects == null) {
             return fxRoot;
         }
-        NbtTag fixedObjects = mapObjects(fxObjects, object -> fixObject(object, fromVersion));
-        return with(fxRoot, "fxData", with(fxData, "fxObjects", fixedObjects));
+        LegacyStamps.Animated animated = LegacyStamps.collectAnimated(fxData.get("timeline"));
+        NbtTag fixedObjects = mapObjects(fxObjects, object -> fixObject(object, fromVersion, animated));
+        NbtTag.CompoundTag fixedData = with(fxData, "fxObjects", fixedObjects);
+        if (fromVersion < BEHAVIOUR_V6) {
+            // the bezier handles of older curves, and of the timeline channels, to what the old evaluator did
+            if (LegacyStamps.normalizeCurves(fixedData) instanceof NbtTag.CompoundTag normalized) {
+                fixedData = normalized;
+            }
+            if (fixedData.get("timeline") != null) {
+                fixedData = with(fixedData, "timeline", LegacyStamps.normalizeChannels(fixedData.get("timeline")));
+            }
+        }
+        if (fromVersion < RANDOM_CURVE_ENVELOPE_VERSION && LegacyStamps.stampEnvelope(fixedData) instanceof NbtTag.CompoundTag stamped) {
+            fixedData = stamped;
+        }
+        return with(fxRoot, "fxData", fixedData);
     }
 
     // fxObjects is either a plain list or a wrapper compound holding the list under "payload"
@@ -59,16 +81,31 @@ public final class FxDataFixer {
     }
 
     // Objects without data.config are left as they are
-    private static NbtTag.CompoundTag fixObject(NbtTag.CompoundTag object, int version) {
+    private static NbtTag.CompoundTag fixObject(NbtTag.CompoundTag object, int version, LegacyStamps.Animated animated) {
         if (!(object.get("data") instanceof NbtTag.CompoundTag data) || !(data.get("config") instanceof NbtTag.CompoundTag config)) {
             return object;
         }
+        String type = object.getString("type", "");
+        boolean particle = "particle_emitter".equals(type);
+        String id = TimelineParser.uuid(data.getCompound("transform").get("id"));
         NbtTag.CompoundTag fixed = config;
         if (version < RENDERER_MATERIALS_VERSION) {
             fixed = moveMaterialIntoRenderer(fixed);
         }
         if (version < UV_TILES_VERSION) {
             fixed = fixUvTiles(fixed);
+        }
+        if (version < BEHAVIOUR_V6) {
+            fixed = LegacyStamps.v5ToV6(fixed, id != null && animated.force.contains(id));
+        }
+        if (version < PHASE1_V7) {
+            fixed = LegacyStamps.v6ToV7(fixed, id, animated, particle);
+        }
+        if (version < PHASE2_V8) {
+            fixed = LegacyStamps.v7ToV8(fixed, id != null && animated.trails.contains(id), "trail_emitter".equals(type));
+        }
+        if (version < PHASE3_V9 && particle) {
+            fixed = LegacyStamps.v8ToV9(fixed);
         }
         return with(object, "data", with(data, "config", fixed));
     }

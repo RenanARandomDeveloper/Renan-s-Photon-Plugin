@@ -12,6 +12,9 @@ import net.renan.photonplugin.viewer.neo.sim.collision.ContactMemory;
 
 import java.util.*;
 
+// Decides when the sub-emitters of a particle spawn: on events (birth, death, contacts, triggers) and every few ticks.
+// Spawns are queued and settled once per tick, in the order the particles asked, with duplicate contact reports
+// removed; the host takes them with drain().
 final class SubEmitterEvents {
     private final ParticleEmitterSim emitter;
     private final List<Deferred> deferredSubEmitterSpawns = new ArrayList<>();
@@ -29,7 +32,8 @@ final class SubEmitterEvents {
             return true;
         }
         if (contact == null) {
-            return false;
+            // a trigger reports volumes, not contacts, so there is no surface to filter
+            return def.event().isTrigger();
         }
         byte kind = switch (surface) {
             case BLOCKS -> Contact.BLOCK;
@@ -65,6 +69,7 @@ final class SubEmitterEvents {
         }
     }
 
+    // TICK sub-emitters fire when the particle's age crosses a whole tick, every tickInterval ticks.
     void tick(ParticleState p, float dt) {
         ParticleEmitterConfig config = emitter.config();
         if (!config.subEmitters.enable()) {
@@ -83,7 +88,7 @@ final class SubEmitterEvents {
 
     private void trySpawnSubEmitter(ParticleState p, SubEmitterDef def, CollisionEvent contact) {
         Random random = emitter.random();
-        if (def.fxId() == null) {
+        if (!def.hasTarget()) {
             return;
         }
         float probability = (float) def.emitProbability().get(p.t(), p.mem.of("sub_emitter_probability"));
@@ -102,12 +107,21 @@ final class SubEmitterEvents {
                     rotation = Quat.rotationTo(new Vec3(0, 1, 0), normal);
                 }
             }
-            request = new SubEmitterSpawnRequest(def.fxId(), at, def, p.age, p.lifetime, p.currentColor,
-                    p.currentSize.copy(), p.currentRotationRad.copy(), rotation);
+            Vec3 velocity = p.velocity.copy();
+            if (rotation == null && def.alignToVelocity() && Float.isFinite(velocity.lengthSquared()) && velocity.lengthSquared() > 1e-10f) {
+                rotation = Quat.rotationTo(new Vec3(0, 1, 0), new Vec3(velocity).normalize());
+            }
+            // a Birth sub-emitter with Follow Parent stays attached to the live particle
+            ParticleState follow = def.event() == SubEmitterDef.Event.BIRTH && def.followParent() && !p.removed ? p : null;
+            request = new SubEmitterSpawnRequest(def.resolverKey(), at, def, p.age, p.lifetime, p.currentColor,
+                    p.currentSize.copy(), p.currentRotationRad.copy(), rotation, velocity,
+                    p.lifetime > 0 ? Math.max(0f, p.lifetime - p.age) : -1f, follow);
         }
         deferredSubEmitterSpawns.add(new Deferred(p.nextSpawnOrder(), p, contact, dedupes, request));
     }
 
+    // A particle that was removed in the meantime spawns at its own last position, unless the sub-emitter spawns at the
+    // contact point.
     void settle() {
         if (deferredSubEmitterSpawns.isEmpty()) {
             dedupeVerdicts.clear();
@@ -125,9 +139,7 @@ final class SubEmitterEvents {
                 continue;
             }
             if (deferred.father().removed && !(deferred.contact() != null && request.def().spawnAtContact())) {
-                request = new SubEmitterSpawnRequest(request.fxId(), deferred.father().position.copy(), request.def(),
-                        request.fatherAge(), request.fatherLifetime(), request.fatherColor(), request.fatherSize(),
-                        request.fatherRotationRad(), request.rootRotation());
+                request = request.withPosition(deferred.father().position.copy());
             }
             pendingSubEmitterSpawns.add(request);
         }

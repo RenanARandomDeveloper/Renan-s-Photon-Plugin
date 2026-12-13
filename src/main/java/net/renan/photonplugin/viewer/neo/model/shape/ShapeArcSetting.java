@@ -28,9 +28,26 @@ public final class ShapeArcSetting {
     }
 
     public double sampleArcFraction(Random random, EmissionContext context) {
+        return sampleArcFraction(random, context, 360f);
+    }
+
+    // arcDegrees < 360 is an open arc: a burst spread then lands on both ends (index / (count - 1)) like Photon
+    public double sampleArcFraction(Random random, EmissionContext context, float arcDegrees) {
         float speed = mode.usesArcSpeed() ? (float) arcSpeed.get(context.emitterT(), random::nextDouble) : 1.0f;
-        return mode.sample(arcSpread, speed, context.emitterAgeTicks(), context.batchIndex(), context.batchCount(),
-                random.nextDouble());
+        return mode.sample(arcSpread, speed, context.emitterAge(), context.batchIndex(), context.batchCount(),
+                random.nextDouble(), arcDegrees >= 360f);
+    }
+
+    public boolean isOrdered() {
+        return mode != Mode.Random;
+    }
+
+    public boolean isBurstSpread() {
+        return mode == Mode.BurstSpread;
+    }
+
+    public float spread() {
+        return arcSpread;
     }
 
     private enum Mode {
@@ -64,12 +81,14 @@ public final class ShapeArcSetting {
             return this == Loop || this == PingPong;
         }
 
-        float sample(float spread, float speed, int emitterAgeTicks, int batchIndex, int batchCount, double randomValue) {
+        float sample(float spread, float speed, float emitterAge, int batchIndex, int batchCount, double randomValue,
+                     boolean closedArc) {
             float raw = switch (this) {
                 case Random -> (float) randomValue;
-                case Loop -> positiveFraction(emitterAgeTicks / 20.0f * speed);
-                case PingPong -> pingPong(emitterAgeTicks / 20.0f * speed);
-                case BurstSpread -> batchCount <= 1 ? 0.0f : (float) batchIndex / batchCount;
+                case Loop -> positiveFraction(emitterAge / 20.0f * speed);
+                case PingPong -> pingPong(emitterAge / 20.0f * speed);
+                case BurstSpread -> batchCount <= 1 ? 0.0f
+                        : (float) batchIndex / (closedArc ? batchCount : (batchCount - 1));
             };
             return applySpread(clamp(raw, 0f, 1f), spread);
         }

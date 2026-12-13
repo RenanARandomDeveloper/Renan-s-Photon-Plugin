@@ -6,6 +6,9 @@ import net.renan.photonplugin.viewer.neo.model.skin.Skeleton;
 
 import java.util.*;
 
+// Builds the skeleton of a glTF: the joints of every skin, plus a "rigid" joint for each animated node that has a mesh
+// but no skin, so that mesh moves as one piece. Skeleton.Builder renumbers the joints when it sorts them, so the slots
+// recorded before are translated through "remap".
 final class GltfRig {
     final Map<Integer, Integer> nodeSkin = new HashMap<>();
     final Map<Integer, int[]> skinJointSlots = new HashMap<>();
@@ -91,6 +94,7 @@ final class GltfRig {
             Map<String, Object> skin = MinimalJsonParser.asMap(skins.get(skinIndex));
             List<Object> joints = MinimalJsonParser.asList(skin.get("joints"));
             int[] slots = new int[joints.size()];
+            // A skin without inverse bind matrices uses the identity.
             float[] inverseBind = skin.containsKey("inverseBindMatrices")
                     ? doc.readAccessorMat4((int) MinimalJsonParser.asDouble(skin.get("inverseBindMatrices"), -1), joints.size())
                     : null;
@@ -142,6 +146,8 @@ final class GltfRig {
         return rigid;
     }
 
+    // Adds the node and the ancestors that are not joints yet, up to the first one that is, so every joint is connected
+    // to its parent.
     private void addJointChain(Skeleton.Builder builder, int nodeIndex, List<Object> nodes) {
         List<Integer> chain = new ArrayList<>();
         int cursor = nodeIndex;

@@ -101,6 +101,7 @@ public final class TintCache {
         public final int[] green;
         public final int[] blue;
         public final int rgb;
+        private Tint coverage;
 
         private Tint(int[] src, int[] alpha, int[] red, int[] green, int[] blue, int rgb) {
             this.src = src;
@@ -159,6 +160,17 @@ public final class TintCache {
 
         private static int clamp255(float v) {
             return v < 0 ? 0 : (v > 255 ? 255 : (int) v);
+        }
+
+        // The same texture as only the alpha it draws, for a portal mask: every kept texel is white with that tinted
+        // alpha, so what the rasterizer premultiplies is the alpha itself in all three colour channels and max-blending
+        // leaves in each pixel the most alpha any fragment drew there. Made once per tint.
+        public Tint coverage() {
+            Tint made = coverage;
+            if (made == null) {
+                coverage = made = new Tint(src, alpha, null, null, null, 0xFFFFFF);
+            }
+            return made;
         }
 
         public int texel(int i) {

@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
+// A force field has no life of its own: it acts while its node is active, and the particle emitters read its config and
+// transform.
 public final class ForceFieldSim {
     private final String objectId;
     private final ForceFieldConfig authored;

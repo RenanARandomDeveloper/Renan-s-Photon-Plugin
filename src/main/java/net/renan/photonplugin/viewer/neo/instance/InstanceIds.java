@@ -5,11 +5,14 @@ import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 import java.util.*;
 
 public final class InstanceIds {
+    // Stands for "no parent" in a template, and for the instance object itself once the template is placed.
     public static final UUID ROOT = new UUID(0, 0);
 
     private InstanceIds() {
     }
 
+    // The id of a placed object is the instance id XOR its id in the template: it is the same every time, and different
+    // for each instance of the same effect.
     public static UUID xor(UUID a, UUID b) {
         return new UUID(a.getMostSignificantBits() ^ b.getMostSignificantBits(),
                 a.getLeastSignificantBits() ^ b.getLeastSignificantBits());
@@ -26,6 +29,7 @@ public final class InstanceIds {
         }
     }
 
+    // NBT stores a UUID as four ints.
     public static int[] toInts(UUID id) {
         long most = id.getMostSignificantBits();
         long least = id.getLeastSignificantBits();
@@ -37,6 +41,8 @@ public final class InstanceIds {
                 (long) ints[2] << 32 | (long) ints[3] & 0xFFFFFFFFL);
     }
 
+    // Copies a tag replacing the ids of the map, both as int arrays and as strings. With rootArrays, an all-zero array
+    // (the root) is replaced too; in the objects it is left as it is.
     public static final class Remapper {
         private final Map<UUID, UUID> ids;
         private final Map<String, String> strings = new HashMap<>();

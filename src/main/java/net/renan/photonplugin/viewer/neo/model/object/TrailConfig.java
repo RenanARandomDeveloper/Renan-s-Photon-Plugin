@@ -17,6 +17,8 @@ public final class TrailConfig extends CopyableConfig<TrailConfig> implements Fx
     public float minVertexDistance = 0.05f;
 
     public boolean smoothInterpolation;
+    // Window, or the per-vertex lifetime; only a standalone trail reads this one
+    public boolean lifetimeWindow = true;
 
     public UvMode uvMode = UvMode.STRETCH;
     public NumberFunction widthOverTrail = NumberFunction.constant(0.2);

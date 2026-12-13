@@ -7,6 +7,7 @@ import net.renan.photonplugin.viewer.common.math.Vec3;
 import java.util.*;
 
 public final class Skeleton {
+    // Each joint's rest pose is ten floats: translation (3), rotation quaternion (4) and scale (3).
     public static final int FLOATS_PER_TRS = 10;
 
     private final int[] parents;
@@ -82,6 +83,8 @@ public final class Skeleton {
             return keys.size();
         }
 
+        // Orders the joints so each comes after its parent, and returns where each slot went. Joints that are stuck in
+        // a loop go last.
         public int[] sortInto(Skeleton[] out) {
             int n = keys.size();
             int[] remap = new int[n];

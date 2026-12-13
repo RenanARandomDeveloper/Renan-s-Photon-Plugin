@@ -4,6 +4,8 @@ import net.renan.photonplugin.viewer.common.PreviewMode;
 
 import java.util.Base64;
 
+// Two small effects, one per edition, saved as base64 of the compressed NBT of an .fx file. LoadWarmup plays them once,
+// so the first effect the user opens finds the loading code already used.
 final class WarmupScenes {
     private static final String NEOFORGE = """
             H4sIAAAAAAAC/7VbCXAcVXrukTTSzOiwbMRhljVnOFfYsg22sadbowuLlS1ZMwjjGETPTI+m8cz00N0jSxyLXV7HRbYS1nEgZtmw

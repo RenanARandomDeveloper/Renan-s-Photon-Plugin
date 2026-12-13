@@ -44,6 +44,7 @@ public final class PageBridge {
         void failed(String reason);
 
         void drawn();
+
         // Average GPU time of recent frames, in microseconds. Approximate marks an estimate, not a timer-query measurement.
         void gpuTime(long micros, boolean approximate);
     }

@@ -56,6 +56,7 @@ public final class BeamTrailParser {
         cfg.time = c.getInt("time", 20);
         cfg.minVertexDistance = c.getFloat("minVertexDistance", 0.05f);
         cfg.smoothInterpolation = c.getBoolean("smoothInterpolation", false);
+        cfg.lifetimeWindow = !"PerVertex".equals(c.getString("lifetimeMode", "Window"));
         cfg.uvMode = "Tile".equalsIgnoreCase(c.getString("uvMode", "Stretch"))
                 ? TrailConfig.UvMode.TILE : TrailConfig.UvMode.STRETCH;
         cfg.widthOverTrail = NumberFunctionParser.parse(c.get("widthOverTrail"), defaultWidth);
@@ -153,6 +154,12 @@ public final class BeamTrailParser {
                 NumberFunctionParser.parse(trailsTag.get("colorOverLifetime"), -1),
                 type,
                 parseTrail(trailsTag.getCompound("config"), 0.5),
-                parseAraTrailEmitter(trailsTag.getCompound("araConfig")));
+                parseAraTrailEmitter(trailsTag.getCompound("araConfig")),
+                "Ribbon".equals(trailsTag.getString("mode", "Particles"))
+                        ? TrailsOnParticle.Mode.RIBBON : TrailsOnParticle.Mode.PARTICLES,
+                !"PerVertex".equals(trailsTag.getString("lifetimeMode", "Window")),
+                trailsTag.getBoolean("worldSpace", false),
+                Math.max(1, trailsTag.getInt("ribbonCount", 1)),
+                trailsTag.getBoolean("attachRibbonsToTransform", false));
     }
 }

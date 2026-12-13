@@ -19,6 +19,10 @@
         let maxTexture = 0;
         let tintTexture = null;
         const layerTextures = {add: null, multiply: null, screen: null};
+        const portal = {
+            broken: false, programs: null, coverage: null, planes: new Map(), width: 0, height: 0,
+            mask: null, active: null
+        };
         const axes = {texture: null, size: 0};
         const textures = new Map();
 
@@ -198,6 +202,30 @@ flat in vec4 vColor;
 out vec4 outColor;
 void main() {
     outColor = vColor;
+}`;
+
+        function derive(source, edits) {
+            let out = source;
+            for (const [from, to] of edits) {
+                if (out.split(from).length !== 2) {
+                    throw new Error('portal shader: anchor not found');
+                }
+                out = out.replace(from, () => to);
+            }
+            return out;
+        }
+
+        const PORTAL_PLANE_FRAGMENT = `#version 300 es
+${PRECISION}
+precision highp sampler2D;
+uniform sampler2D uCoverage;
+uniform float uCutoff;
+out vec4 outColor;
+void main() {
+    if (texelFetch(uCoverage, ivec2(gl_FragCoord.xy), 0).r <= uCutoff) {
+        discard;
+    }
+    outColor = vec4(1.0);
 }`;
 
         function compile(type, source) {
@@ -439,9 +467,12 @@ void main() {
 
         function drawBatch(op, blends, frame) {
             const entry = op.t < 0 ? null : textures.get(op.t);
-            setBlend(blends, op.bl);
-            gl.useProgram(programs.triangle.program);
-            gl.uniform2i(programs.triangle.uSize, op.w, op.h);
+            const triangle = portal.active || programs.triangle;
+            if (portal.mask === null) {
+                setBlend(blends, op.bl);
+            }
+            gl.useProgram(triangle.program);
+            gl.uniform2i(triangle.uSize, op.w, op.h);
             if (entry) {
                 bind(0, entry.texture);
                 entry.used = frame.seq;
@@ -502,6 +533,176 @@ void main() {
             drawRuns(frame, frame.ov, false);
         }
 
+        function portalTarget(width, height) {
+            const texture = gl.createTexture();
+            bind(SCRATCH_UNIT, texture);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            const fbo = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+            const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            if (status !== gl.FRAMEBUFFER_COMPLETE) {
+                gl.deleteFramebuffer(fbo);
+                gl.deleteTexture(texture);
+                throw new Error('portal target is incomplete (' + status + ')');
+            }
+            return {texture, fbo, seq: -1};
+        }
+
+        function releasePortalTargets() {
+            for (const target of [portal.coverage, ...portal.planes.values()]) {
+                if (target) {
+                    gl.deleteFramebuffer(target.fbo);
+                    gl.deleteTexture(target.texture);
+                }
+            }
+            portal.planes.clear();
+            portal.coverage = null;
+        }
+
+        function failPortals(error) {
+            portal.broken = true;
+            portal.mask = portal.mask === null ? null : {skip: true};
+            portal.active = null;
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            console.warn('stencil portals are not available on this GPU: ' + error);
+        }
+
+        function preparePortals(frame) {
+            if (portal.broken) {
+                return false;
+            }
+            try {
+                if (portal.programs === null) {
+                    const uniforms = ['uFrame', 'uTexels', 'uTints', 'uSize', 'uFrameHeight'];
+                    portal.programs = {
+                        mask: program(TRIANGLE_VERTEX, derive(TRIANGLE_FRAGMENT, [
+                            ['outColor = vec4(c) / 255.0;', 'outColor = vec4(float(c.a) / 255.0);']
+                        ]), uniforms),
+                        content: program(TRIANGLE_VERTEX, derive(TRIANGLE_FRAGMENT, [
+                            ['uniform int uFrameHeight;',
+                                'uniform int uFrameHeight;\nprecision highp sampler2D;\nuniform sampler2D uPortal;\nuniform float uInside;'],
+                            ['void main() {',
+                                'void main() {\n    if ((texelFetch(uPortal, ivec2(gl_FragCoord.xy), 0).r > 0.5) != (uInside > 0.5)) {\n        discard;\n    }']
+                        ]), uniforms.concat(['uPortal', 'uInside'])),
+                        plane: program(FULLSCREEN, PORTAL_PLANE_FRAGMENT, ['uCoverage', 'uCutoff'])
+                    };
+                }
+                if (portal.coverage === null || portal.width !== frame.w || portal.height !== frame.h) {
+                    releasePortalTargets();
+                    portal.coverage = portalTarget(frame.w, frame.h);
+                    portal.width = frame.w;
+                    portal.height = frame.h;
+                }
+                return true;
+            } catch (error) {
+                failPortals(error);
+                return false;
+            }
+        }
+
+        function portalPlane(id, frame) {
+            let plane = portal.planes.get(id);
+            if (plane === undefined) {
+                plane = portalTarget(frame.w, frame.h);
+                portal.planes.set(id, plane);
+            }
+            if (plane.seq !== frame.seq) {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, plane.fbo);
+                gl.colorMask(true, true, true, true);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.colorMask(true, true, true, false);
+                plane.seq = frame.seq;
+            }
+            return plane;
+        }
+
+        function useTriangleProgram(p, frame) {
+            gl.useProgram(p.program);
+            gl.uniform1i(p.uTexels, 0);
+            gl.uniform1i(p.uTints, 1);
+            gl.uniform2f(p.uFrame, frame.w, frame.h);
+            gl.uniform1i(p.uFrameHeight, frame.h);
+        }
+
+        function endPortalMask(frame) {
+            const mask = portal.mask;
+            portal.mask = null;
+            portal.active = null;
+            if (mask === null || mask.skip) {
+                return;
+            }
+            try {
+                const plane = portalPlane(mask.id, frame);
+                const p = portal.programs.plane;
+                gl.bindFramebuffer(gl.FRAMEBUFFER, plane.fbo);
+                gl.disable(gl.BLEND);
+                gl.useProgram(p.program);
+                bind(5, portal.coverage.texture);
+                gl.uniform1i(p.uCoverage, 5);
+                gl.uniform1f(p.uCutoff, mask.cutoff);
+                gl.bindVertexArray(buffers.emptyVao);
+                gl.drawArrays(gl.TRIANGLES, 0, 3);
+            } catch (error) {
+                failPortals(error);
+            } finally {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                bind(5, null);
+                gl.colorMask(true, true, true, false);
+            }
+        }
+        function drawPortalOp(op, frame) {
+            if (op.a === 'mask') {
+                portal.mask = {skip: true};
+                if (!preparePortals(frame)) {
+                    return;
+                }
+                try {
+                    bind(5, null);
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, portal.coverage.fbo);
+                    gl.colorMask(true, true, true, true);
+                    gl.disable(gl.BLEND);
+                    gl.clearColor(0, 0, 0, 0);
+                    gl.clear(gl.COLOR_BUFFER_BIT);
+                    gl.enable(gl.BLEND);
+                    gl.blendEquation(gl.MAX);
+                    gl.blendFunc(gl.ONE, gl.ONE);
+                    portal.mask = {skip: false, id: op.id, cutoff: op.c};
+                    portal.active = portal.programs.mask;
+                    useTriangleProgram(portal.active, frame);
+                } catch (error) {
+                    failPortals(error);
+                }
+            } else if (op.a === 'in' || op.a === 'out') {
+                portal.active = null;
+                if (portal.broken || portal.coverage === null) {
+                    return;
+                }
+                try {
+                    const plane = portalPlane(op.id, frame);
+                    const p = portal.programs.content;
+                    useTriangleProgram(p, frame);
+                    bind(4, plane.texture);
+                    gl.uniform1i(p.uPortal, 4);
+                    gl.uniform1f(p.uInside, op.a === 'in' ? 1 : 0);
+                    portal.active = p;
+                } catch (error) {
+                    failPortals(error);
+                }
+            } else if (portal.mask !== null) {
+                endPortalMask(frame);
+            } else {
+                portal.active = null;
+            }
+        }
+
         function drawFrame(frame, tints, binary) {
             resize(frame.w, frame.h);
             gl.disable(gl.SCISSOR_TEST);
@@ -512,12 +713,24 @@ void main() {
             gl.colorMask(true, true, true, false);
             gl.blendColor(0, 0, 0, 0);
 
-            for (const op of frame.ops) {
-                if (op.k === 'b') {
-                    drawBatch(op, frame.blends, frame);
-                } else {
-                    drawLayer(op, binary, frame);
+            portal.mask = null;
+            portal.active = null;
+            try {
+                for (const op of frame.ops) {
+                    if (op.k === 'b') {
+                        if (portal.mask === null || !portal.mask.skip) {
+                            drawBatch(op, frame.blends, frame);
+                        }
+                    } else if (op.k === 'p') {
+                        drawPortalOp(op, frame);
+                    } else {
+                        drawLayer(op, binary, frame);
+                    }
                 }
+            } finally {
+                portal.mask = null;
+                portal.active = null;
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             }
             if (frame.ov) {
                 drawOverlay(frame);

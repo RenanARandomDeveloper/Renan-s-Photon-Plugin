@@ -77,15 +77,6 @@ public final class AraTrailSim {
         prevPosition = worldPosition();
     }
 
-    // Born with the physics already settled (Photon's setup()): samples the drivers at the birth pose, runs the warm-up
-    // and only then takes the previous position for the velocity estimate. A trail carried by a particle calls this
-    // once its suppliers are set, as Photon's gets them in the constructor.
-    public void warmUp() {
-        refreshDriverData(0f);
-        warmup();
-        prevPosition = worldPosition();
-    }
-
     private static float clamp01(float v) {
         return Math.max(0f, Math.min(1f, v));
     }
@@ -113,6 +104,15 @@ public final class AraTrailSim {
 
     private static int clampByte(int v) {
         return Math.max(0, Math.min(255, v));
+    }
+
+    // Born with the physics already settled (Photon's setup()): samples the drivers at the birth pose, runs the warm-up
+    // and only then takes the previous position for the velocity estimate. A trail carried by a particle calls this
+    // once its suppliers are set, as Photon's gets them in the constructor.
+    public void warmUp() {
+        refreshDriverData(0f);
+        warmup();
+        prevPosition = worldPosition();
     }
 
     public void setLifetimeSupplier(Supplier<Float> supplier) {

@@ -27,11 +27,13 @@ public final class NumberFunctionParser {
             case "color" -> new NumberFunction.Color(data.getInt("number", (int) fallback));
             case "random_color" ->
                     new NumberFunction.RandomColor(data.getInt("a", 0xFFFFFFFF), data.getInt("b", 0xFFFFFFFF));
-            case "gradient" -> new NumberFunction.GradientColor(gradientIn(data, "gradientColor"));
+            case "gradient", "hdr_gradient" -> new NumberFunction.GradientColor(
+                    gradientIn(data, "gradientColor").withMode(Gradient.Mode.parse(data.getString("mode", "Blend"))));
             case "random_gradient", "hdr_random_gradient" -> new NumberFunction.RandomGradientColor(
-                    gradientIn(data, "gradientColor0"), gradientIn(data, "gradientColor1"));
-
-            case "hdr_gradient" -> new NumberFunction.GradientColor(gradientIn(data, "gradientColor"));
+                    gradientIn(data, "gradientColor0").withMode(Gradient.Mode.parse(data.getString("mode0", "Blend"))),
+                    gradientIn(data, "gradientColor1").withMode(Gradient.Mode.parse(data.getString("mode1", "Blend"))));
+            case "gradient_random_color", "hdr_gradient_random_color" -> new NumberFunction.GradientRandomColor(
+                    gradientIn(data, "gradientColor").withMode(Gradient.Mode.parse(data.getString("mode", "Blend"))));
             case "hdr_color" -> {
                 float[] c = parseHdrColor(data.get("color"));
                 yield new NumberFunction.HdrColor(c, c);
@@ -82,13 +84,17 @@ public final class NumberFunctionParser {
     private static NumberFunction parseCurve(NbtTag.CompoundTag data, String key) {
         float lower = data.getFloat("lower", 0);
         float upper = data.getFloat("upper", 1);
-        return new NumberFunction.Curve(lower, upper, parseSegments(data.getList(key)));
+        return new NumberFunction.Curve(lower, upper, parseSegments(data.getList(key)),
+                CurveSegment.Wrap.parse(data.getString("preWrap", "Clamp")),
+                CurveSegment.Wrap.parse(data.getString("postWrap", "Clamp")));
     }
 
     private static NumberFunction parseRandomCurve(NbtTag.CompoundTag data) {
         float lower = data.getFloat("lower", 0);
         float upper = data.getFloat("upper", 1);
-        return new NumberFunction.RandomCurve(lower, upper, parseSegments(data.getList("curves0")), parseSegments(data.getList("curves1")));
+        return new NumberFunction.RandomCurve(lower, upper, parseSegments(data.getList("curves0")),
+                parseSegments(data.getList("curves1")), CurveSegment.Wrap.parse(data.getString("preWrap", "Clamp")),
+                CurveSegment.Wrap.parse(data.getString("postWrap", "Clamp")), data.getBoolean("envelope", false));
     }
 
     private static List<CurveSegment> parseSegments(NbtTag.ListTag segmentsTag) {

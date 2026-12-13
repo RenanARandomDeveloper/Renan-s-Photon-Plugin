@@ -71,7 +71,7 @@ final class TriRaster {
 
     private static Job copy(Clip c, int ix, int iy, TintCache.Tint tint, int tw, int th, Plan plan) {
         Job j = new Job(c, tint, tw, th, plan);
-        j.pre = plan == null;
+        j.pre = plan == null || plan.premultiplied;
         j.xb = -((long) ix << 32);
         j.yb = -((long) iy << 32);
         j.dxx = 1L << 32;
@@ -178,6 +178,9 @@ final class TriRaster {
             ROUND_TRIP_EXACT = exact;
         }
 
+        // The source colours always arrive premultiplied, also when the placement is a plain copy (a plan of the
+        // portal masks, whose coverage is the premultiplied alpha)
+        final boolean premultiplied;
         private final boolean enabled;
         private final boolean tabled;
         private final boolean skipClear;
@@ -188,6 +191,11 @@ final class TriRaster {
         private final float[] fdc;
 
         Plan(BlendMode m) {
+            this(m, false);
+        }
+
+        Plan(BlendMode m, boolean premultiplied) {
+            this.premultiplied = premultiplied;
             enabled = m.enableBlend();
             srcColor = m.srcColorFactor();
             dstColor = m.dstColorFactor();

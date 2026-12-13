@@ -37,6 +37,7 @@ final class SectionClock {
     private boolean ended;
     private boolean jumped;
     private double frameCap = Double.POSITIVE_INFINITY;
+
     SectionClock(List<TimelineSection> sections, double duration) {
         this(sections, duration, null, true);
     }

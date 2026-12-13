@@ -3,6 +3,7 @@ package net.renan.photonplugin;
 import net.mcreator.generator.GeneratorFlavor;
 import net.mcreator.plugin.JavaPlugin;
 import net.mcreator.plugin.Plugin;
+import net.mcreator.plugin.events.WorkspaceSelectorLoadedEvent;
 import net.mcreator.plugin.events.workspace.MCreatorLoadedEvent;
 import net.mcreator.plugin.events.workspace.WorkspaceRefactoringEvent;
 import net.mcreator.ui.MCreator;
@@ -15,6 +16,7 @@ import net.renan.photonplugin.fixers.AssetPlacement;
 import net.renan.photonplugin.fixers.ForgeMixinsExtra;
 import net.renan.photonplugin.foldercreators.FolderCreatorForge;
 import net.renan.photonplugin.foldercreators.FolderCreatorNeo;
+import net.renan.photonplugin.generator.GeneratorPatch;
 import net.renan.photonplugin.io.PhotonLog;
 import net.renan.photonplugin.preload.PreloadSync;
 import net.renan.photonplugin.ui.resources.ResourceMenusForge;
@@ -33,6 +35,7 @@ public final class Photon extends JavaPlugin {
         super(plugin);
         PhotonMetadata.init(plugin);
 
+        addListener(WorkspaceSelectorLoadedEvent.class, e -> GeneratorPatch.apply());
         addListener(MCreatorLoadedEvent.class, e -> sync(e.getMCreator(), false));
         addListener(WorkspaceRefactoringEvent.class, e -> sync(e.getMCreator(), true));
 

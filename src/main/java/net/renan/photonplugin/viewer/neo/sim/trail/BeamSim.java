@@ -28,6 +28,8 @@ public final class BeamSim {
     private int delay;
     private boolean removed;
     private SceneNode node;
+    // Where the preview moves the far end of the beam (PreviewMotion BEAM_ENDS), in world space; null when it does not
+    private Vec3 previewEndOffset;
 
     public BeamSim(BeamConfig config, Transform sceneTransform, Random random) {
         this.config = config;
@@ -105,8 +107,13 @@ public final class BeamSim {
         return sceneTransform.position().copy();
     }
 
+    public void setPreviewEndOffset(Vec3 offset) {
+        previewEndOffset = offset == null ? null : offset.copy();
+    }
+
     public Vec3 to() {
-        return sceneTransform.transformPoint(config.end);
+        Vec3 end = sceneTransform.transformPoint(config.end);
+        return previewEndOffset == null ? end : end.add(previewEndOffset);
     }
 
     public float width(float partial) {

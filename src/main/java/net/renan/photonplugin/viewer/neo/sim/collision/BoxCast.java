@@ -135,6 +135,69 @@ public final class BoxCast {
         return true;
     }
 
+    // Sweeps a sphere of radius r from (px,py,pz) along (dx,dy,dz) against a capsule: the side is a cylinder of radius
+    // `radius + r` around the segment, the ends are two spheres (only their outer halves count: the inner halves are
+    // inside the cylinder)
+    public static boolean sphereVsCapsule(double px, double py, double pz, double r, double dx, double dy, double dz,
+                                          double cx, double cy, double cz, double ax, double ay, double az, double half,
+                                          double radius, double tol, Hit out) {
+        double bestT = Double.POSITIVE_INFINITY;
+        double bnx = 0, bny = 0, bnz = 0;
+        Hit tmp = new Hit();
+        for (int sign = -1; sign <= 1; sign += 2) {
+            double ex = cx + ax * half * sign, ey = cy + ay * half * sign, ez = cz + az * half * sign;
+            if (sphereVsSphere(px, py, pz, r, dx, dy, dz, ex, ey, ez, radius, tol, tmp) && tmp.t < bestT
+                    && (tmp.nx * ax + tmp.ny * ay + tmp.nz * az) * sign >= -1e-9) {
+                bestT = tmp.t;
+                bnx = tmp.nx;
+                bny = tmp.ny;
+                bnz = tmp.nz;
+            }
+        }
+        double ox = px - cx, oy = py - cy, oz = pz - cz;
+        double along = ox * ax + oy * ay + oz * az;
+        double opx = ox - ax * along, opy = oy - ay * along, opz = oz - az * along;
+        double dAlong = dx * ax + dy * ay + dz * az;
+        double dpx = dx - ax * dAlong, dpy = dy - ay * dAlong, dpz = dz - az * dAlong;
+        double reach = r + radius;
+        double a = dpx * dpx + dpy * dpy + dpz * dpz;
+        double perp = Math.sqrt(opx * opx + opy * opy + opz * opz);
+        double approach = opx * dpx + opy * dpy + opz * dpz;
+        if (a >= STATIC && approach < -1e-9 * Math.sqrt(a) * perp) {
+            if (perp < reach) {
+                // already inside the infinite cylinder: only a graze along the side counts
+                if (Math.abs(along) <= half && reach - perp <= tol && perp >= STATIC && 0 < bestT) {
+                    bestT = 0;
+                    bnx = opx / perp;
+                    bny = opy / perp;
+                    bnz = opz / perp;
+                }
+            } else {
+                double b = 2 * approach;
+                double c = (perp - reach) * (perp + reach);
+                double disc = b * b - 4 * a * c;
+                if (disc >= 0) {
+                    double t = (-b - Math.sqrt(disc)) / (2 * a);
+                    if (t >= 0 && t <= 1 && t < bestT && Math.abs(along + dAlong * t) <= half) {
+                        double hx = opx + dpx * t, hy = opy + dpy * t, hz = opz + dpz * t;
+                        double length = Math.sqrt(hx * hx + hy * hy + hz * hz);
+                        if (length >= STATIC) {
+                            bestT = t;
+                            bnx = hx / length;
+                            bny = hy / length;
+                            bnz = hz / length;
+                        }
+                    }
+                }
+            }
+        }
+        if (bestT == Double.POSITIVE_INFINITY) {
+            return false;
+        }
+        out.set(bestT, bnx, bny, bnz);
+        return true;
+    }
+
     public static final class Hit {
         public double t;
         public double nx, ny, nz;

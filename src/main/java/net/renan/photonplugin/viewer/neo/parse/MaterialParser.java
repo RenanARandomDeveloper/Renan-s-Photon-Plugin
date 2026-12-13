@@ -28,6 +28,8 @@ public final class MaterialParser {
         return layers;
     }
 
+    // Unless renderStateSource is CUSTOM, a material that brings its own render state (Kila, or a shader graph) decides
+    // the blend mode, culling and depth test.
     public static MaterialLayer parseLayer(NbtTag.CompoundTag entry) {
         IMaterial material = parseMaterial(entry.getCompound("material"));
         BlendMode blendMode = parseBlendMode(entry.getCompound("blendMode"));
@@ -52,6 +54,8 @@ public final class MaterialParser {
         };
     }
 
+    // The type picks the parser: texture, kila_material, a library reference (ui_resource_material) or the circle
+    // shader. Any other type becomes an UnsupportedMaterial that keeps the first texture it references as a stand-in.
     public static IMaterial parseMaterial(NbtTag.CompoundTag wrapper) {
         String type = wrapper.getString("type", "texture");
         NbtTag.CompoundTag data = wrapper.getCompound("data");
@@ -80,11 +84,13 @@ public final class MaterialParser {
 
         float[] hdrPremultiplied = NumberFunctionParser.parseHdrColor(data.get("hdr"));
         float[] hdrColor = {hdrPremultiplied[0], hdrPremultiplied[1], hdrPremultiplied[2]};
+        // Without an hdr value the material adds no glow.
         if (!data.has("hdr")) {
             hdrColor = new float[]{0f, 0f, 0f};
         }
         boolean hdrAdditive = !"MULTIPLICATIVE".equals(data.getString("hdrMode", "ADDITIVE"));
         float discardThreshold = data.getFloat("discardThreshold", 0.1f);
+        // Pixel art and lit particles only count when their _enable flag is on.
         NbtTag.CompoundTag pixelArt = data.getCompound("pixelArt");
         int pixelArtBits = pixelArt.getBoolean("_enable", false) ? Math.max(1, pixelArt.getInt("bits", 8)) : 0;
         NbtTag.CompoundTag lit = data.getCompound("litParticles");
@@ -160,10 +166,31 @@ public final class MaterialParser {
                 unsupported.add(module);
             }
         }
-        String vertexColor = d.getString("vertexColor", "MULTIPLY");
-        if (!"MULTIPLY".equals(vertexColor)) {
-            unsupported.add("vertexColor=" + vertexColor);
+        // Photon colour links: a tint linked to the particle colour (VERTEX_COLOR) takes over the vertex-colour
+        // mode (the particle colour is then applied by the link, as a plain multiply), and REPLACE makes it the tint
+        // itself, i.e. the material's own tint colour is dropped. A custom-data stream, the back/emission links and
+        // the number links (additive, alpha clip, alpha sharpen) read per-particle data a baked texture can't carry.
+        NbtTag.CompoundTag colorLink = d.getCompound("colorLink");
+        String linkSource = colorLink.getString("source", "NONE");
+        boolean tintFollowsParticle = "VERTEX_COLOR".equals(linkSource);
+        if ("REPLACE".equals(colorLink.getString("mode", "MULTIPLY")) && tintFollowsParticle) {
+            tint = new float[]{1f, 1f, 1f, 1f};
         }
+        if ("CUSTOM".equals(linkSource)) {
+            unsupported.add("colorLink=custom data");
+        }
+        for (String link : new String[]{"backColorLink", "emissionLink"}) {
+            if (!"NONE".equals(d.getCompound(link).getString("source", "NONE"))) {
+                unsupported.add(link);
+            }
+        }
+        for (String link : new String[]{"additiveLink", "alphaClipLink", "alphaSharpenLink"}) {
+            if (!"CONSTANT".equals(d.getCompound(link).getString("source", "CONSTANT"))) {
+                unsupported.add(link);
+            }
+        }
+        int vertexColorMode = tintFollowsParticle ? TextureMaterial.VERTEX_MULTIPLY : enumOrdinal(
+                d.getString("vertexColor", "MULTIPLY"), "MULTIPLY", "ALPHA_ONLY", "IGNORE", "RGB_ONLY");
         NbtTag.CompoundTag lit = d.getCompound("lit");
         float litIntensity = lit.getBoolean("_enable", false) ? Math.max(0f, lit.getFloat("intensity", 1f)) : 0f;
         return new KilaMaterial(texture, colorMode, tint, glow, intensity, alpha,
@@ -171,7 +198,7 @@ public final class MaterialParser {
                 d.getString("blend", "ALPHA"), d.getFloat("additive", 0f), d.getBoolean("slotRenderState", false),
                 d.getBoolean("doubleSided", false), d.getBoolean("depthTest", true),
                 d.getCompound("projection").getBoolean("_enable", false), litIntensity, flipColumns, flipRows, flipStart,
-                List.copyOf(unsupported));
+                List.copyOf(unsupported), vertexColorMode);
     }
 
     private static int enumOrdinal(String name, String... names) {

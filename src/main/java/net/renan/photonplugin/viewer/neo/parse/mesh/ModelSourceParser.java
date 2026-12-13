@@ -11,6 +11,8 @@ public final class ModelSourceParser {
     private ModelSourceParser() {
     }
 
+    // A model reference is saved in one of three layouts: a "source" wrapper, a flat "modelLocation" (an old block JSON
+    // model) or the wrapper itself.
     public static ModelSource parse(NbtTag.CompoundTag modelTag) {
         if (modelTag.has("source")) {
             return parseModelSourceWrapper(modelTag.getCompound("source"));
@@ -28,6 +30,8 @@ public final class ModelSourceParser {
     private static ModelSource parseModelSourceWrapper(NbtTag.CompoundTag source) {
         String type = source.getString("type", "");
         NbtTag.CompoundTag data = source.getCompound("data");
+        // The wrapper's type picks the format. flipV is on by default for OBJ and off for glTF. A type that is not
+        // known becomes Unsupported.
         if (type.equals("obj_model")) {
             return new ModelSource.Obj(
                     data.getString("modelLocation", ""), data.getBoolean("flipV", true));

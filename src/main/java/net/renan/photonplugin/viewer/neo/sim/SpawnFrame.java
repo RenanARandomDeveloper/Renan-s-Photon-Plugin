@@ -7,6 +7,7 @@ public final class SpawnFrame {
     private final Mat4 emitterToSim;
     private final Mat4 simToEmitter;
 
+    // Converts between the space of an emitter and the space its particles are simulated in.
     public SpawnFrame(Mat4 emitterToWorld, Mat4 worldToEmitter, Mat4 worldToSim, Mat4 simToWorld) {
         this.emitterToSim = worldToSim.multiply(emitterToWorld);
         this.simToEmitter = worldToEmitter.multiply(simToWorld);

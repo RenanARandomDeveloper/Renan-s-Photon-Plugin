@@ -1,8 +1,7 @@
 package net.renan.photonplugin.viewer.chromium;
 
-import javax.swing.JComponent;
-import javax.swing.SwingUtilities;
-import java.awt.Component;
+import javax.swing.*;
+import java.awt.*;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Map;

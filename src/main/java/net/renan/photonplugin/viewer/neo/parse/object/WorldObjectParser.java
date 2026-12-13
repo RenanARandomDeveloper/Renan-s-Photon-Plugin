@@ -16,10 +16,16 @@ public final class WorldObjectParser {
         ColliderConfig.Shape shape = switch (c.getString("shape", "Plane")) {
             case "Box" -> ColliderConfig.Shape.BOX;
             case "Sphere" -> ColliderConfig.Shape.SPHERE;
+            case "Capsule" -> ColliderConfig.Shape.CAPSULE;
             default -> ColliderConfig.Shape.PLANE;
         };
+        ColliderConfig.Axis direction = switch (c.getString("direction", "Y")) {
+            case "X" -> ColliderConfig.Axis.X;
+            case "Z" -> ColliderConfig.Axis.Z;
+            default -> ColliderConfig.Axis.Y;
+        };
         return new ColliderConfig(shape, NbtValues.parseVec3(c.getList("size"), 1, 1, 1), c.getFloat("radius", 0.5f),
-                c.getBoolean("trigger", false));
+                c.getBoolean("trigger", false), c.getFloat("height", 2f), direction);
     }
 
     public static LightConfig parseLight(NbtTag.CompoundTag c) {

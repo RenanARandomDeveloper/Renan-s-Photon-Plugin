@@ -17,6 +17,10 @@ import net.renan.photonplugin.viewer.neo.model.scene.Transform;
 import net.renan.photonplugin.viewer.neo.model.setting.EmissionSetting;
 import net.renan.photonplugin.viewer.neo.model.setting.SubEmitterDef;
 import net.renan.photonplugin.viewer.neo.model.shape.EmitterShape.EmissionContext;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeImage;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeImageSource;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeSetting;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeTexture;
 import net.renan.photonplugin.viewer.neo.sim.*;
 import net.renan.photonplugin.viewer.neo.sim.collision.CollisionScene;
 import net.renan.photonplugin.viewer.neo.sim.trail.AraTrailSim;
@@ -35,12 +39,15 @@ public final class ParticleEmitterSim {
     private final Random random;
     private final MemRandom emitterMem;
     private final ObjMesh shapeMesh;
+    private final ShapeImage shapeImage;
     private final EmissionSetting.State emissionState = new EmissionSetting.State();
     private final List<ParticleState> particles = new ArrayList<>();
     private final Vec3 previousPosition = new Vec3();
     private final Vec3 emitterVelocity = new Vec3();
     private final Vec3 simScale = new Vec3(1, 1, 1);
     private final List<TrailEmitterSim> carriedTrails = new ArrayList<>();
+    private final RibbonStrips ribbonStrips = new RibbonStrips(this);
+    private final TriggerEvaluator triggerEvaluator = new TriggerEvaluator(this);
     private final List<AraTrailSim> carriedAraTrails = new ArrayList<>();
     private final SubEmitterEvents subEmitters = new SubEmitterEvents(this);
     private final CollisionSceneBuilder collisionScenes = new CollisionSceneBuilder(this);
@@ -53,8 +60,13 @@ public final class ParticleEmitterSim {
     private ParticleEmitterConfig config;
     private boolean overridesDirty;
     private int colorTintArgb = -1;
+    private SubEmitterInheritance subEmitterInheritance;
+    private SharedParticlePool sharedPool;
     private float emitterAge;
     private boolean hasFirstUpdate;
+    private boolean emitterDelayInitialized;
+    private float noiseScroll;
+    private float emitterDelayRemaining;
     private boolean windingDown;
     private List<ForceFieldSim> sceneForceFields = List.of();
     private String objectId = "";
@@ -72,10 +84,15 @@ public final class ParticleEmitterSim {
         this.node = node;
         this.sceneTransform = node.world();
         this.customSpaceResolver = customSpaceResolver;
-        this.random = random;
-        this.emitterMem = new MemRandom(random);
+        // a fixed seed makes the emitter repeatable; it is the emitter's own stream, so the scene's is left alone
+        this.random = config.autoRandomSeed ? random : new Random(config.randomSeed);
+        this.emitterMem = new MemRandom(this.random);
         ModelSource shapeMeshSource = config.shape.meshSourceIfAny();
         this.shapeMesh = shapeMeshSource == null ? ObjMesh.EMPTY : meshResolver.apply(shapeMeshSource);
+        // the shape texture mask's pixels come from the mesh resolver when it can serve images (the viewer's does)
+        ShapeTexture shapeTexture = config.shape.texture();
+        this.shapeImage = shapeTexture.active() && meshResolver instanceof ShapeImageSource images
+                ? images.shapeImage(shapeTexture.texture()) : null;
         refreshSpace();
     }
 
@@ -102,6 +119,14 @@ public final class ParticleEmitterSim {
 
     public void setColorTint(int argb) {
         this.colorTintArgb = argb;
+    }
+
+    public void setSubEmitterInheritance(SubEmitterInheritance inheritance) {
+        this.subEmitterInheritance = inheritance;
+    }
+
+    public void setSharedPool(SharedParticlePool pool) {
+        this.sharedPool = pool;
     }
 
     public void setOverride(String path, Object value) {
@@ -148,6 +173,13 @@ public final class ParticleEmitterSim {
         return carriedTrails;
     }
 
+    /**
+     * The strips of Ribbon-mode trails (drawn like trails, but never ticked: they are rebuilt each frame).
+     */
+    public List<TrailEmitterSim> ribbonStrips() {
+        return ribbonStrips.strips();
+    }
+
     public List<AraTrailSim> carriedAraTrails() {
         return carriedAraTrails;
     }
@@ -184,6 +216,10 @@ public final class ParticleEmitterSim {
         return customSpaceResolver;
     }
 
+    CollisionSceneBuilder collisionScenes() {
+        return collisionScenes;
+    }
+
     SubEmitterEvents subEmitters() {
         return subEmitters;
     }
@@ -200,6 +236,7 @@ public final class ParticleEmitterSim {
         refreshConfig();
         refreshSpace();
         collisionScene = collisionScenes.build(dtReal);
+        triggerEvaluator.gather(dtReal);
         syncOrigins();
     }
 
@@ -229,9 +266,27 @@ public final class ParticleEmitterSim {
     public void tick(float dt) {
         refreshConfig();
         refreshSpace();
+        dt *= Math.max(0f, config.simulationSpeed);
+        if (!emitterDelayInitialized) {
+            emitterDelayInitialized = true;
+            emitterDelayRemaining = config.delayEmitter
+                    ? Math.max(0f, (float) config.startDelay.get(0.0, emitterMem.of("emitter-delay"))) : 0f;
+        }
+        if (emitterDelayRemaining > 0f) {
+            // Emitter-mode Start Delay: the emitter is not started yet, so nothing is emitted and its age stands still
+            if (dt <= emitterDelayRemaining) {
+                emitterDelayRemaining -= dt;
+                restStep(dt);
+                return;
+            }
+            float slice = emitterDelayRemaining;
+            emitterDelayRemaining = 0f;
+            restStep(slice);
+            dt -= slice;
+        }
         if (!hasFirstUpdate) {
             hasFirstUpdate = true;
-            int prewarm = config.prewarm;
+            int prewarm = config.looping && config.autoPrewarm ? autoPrewarmTicks() : config.prewarm;
             if (!config.looping) {
                 prewarm = Math.min(prewarm, Math.max(config.duration - 1, 0));
             }
@@ -243,11 +298,31 @@ public final class ParticleEmitterSim {
         step(dt);
     }
 
+    float noiseScroll() {
+        return noiseScroll;
+    }
+
+    // Photon's autoPrewarm: one full cycle (a looping emitter), at most 60 s
+    private int autoPrewarmTicks() {
+        return Math.min(Math.max(1, config.duration), 1200);
+    }
+
+    // A step of an emitter that has not started: its particles move on, nothing is emitted and its age stays put
+    private void restStep(float dt) {
+        updateParticles(dt);
+        subEmitters.settle();
+    }
+
     // One step: emits while the emitter is active (loop, zero duration or age < duration), advances the age and then
     // updates the particles and sub-emitters.
     private void step(float dt) {
-        boolean stillEmitting = !windingDown && (config.looping || config.duration <= 0 || emitterAge < config.duration);
+        boolean stillEmitting = !windingDown && config.playOnAwake
+                && (config.looping || config.duration <= 0 || emitterAge < config.duration);
         double t = getEmitterT();
+        if (config.noise.isField()) {
+            // the Unity-style noise field scrolls with the emitter's own step
+            noiseScroll += config.noise.scrollDelta(t, dt, config.duration, config.looping, emitterMem.of("noise-scroll"));
+        }
         if (stillEmitting) {
             spawn(dt, t);
         }
@@ -329,6 +404,9 @@ public final class ParticleEmitterSim {
         int count = config.emission.getEmissionCount(emissionState, random, () -> random.nextDouble(), t, emitterAge, dt,
                 config.duration, config.looping);
         int room = config.maxParticles - particles.size();
+        if (sharedPool != null) {
+            room = Math.min(room, sharedPool.room());
+        }
         int toSpawn = Math.max(0, Math.min(count, room));
         for (int i = 0; i < toSpawn; i++) {
             ParticleState born = spawnOne(t, i, toSpawn);
@@ -341,15 +419,27 @@ public final class ParticleEmitterSim {
     private ParticleState spawnOne(double emitterT, int batchIndex, int batchCount) {
         ParticleState p = new ParticleState(random);
         p.serial = particleSerial++;
-        p.delay = (int) config.startDelay.get(emitterT, p.mem.of("start-delay"));
+        // Particle mode delays each particle; Emitter mode delayed the whole emitter instead (see tick)
+        p.delay = config.delayEmitter ? 0 : (int) config.startDelay.get(emitterT, p.mem.of("start-delay"));
         int baseLifetime = (int) config.startLifetime.get(emitterT, p.mem.of("start-lifetime"));
         p.lifetime = config.lifetimeByEmitterSpeed.enable()
                 ? config.lifetimeByEmitterSpeed.getLifetime(emitterVelocity.length() * 20f, baseLifetime, p.mem)
                 : baseLifetime;
+        SubEmitterInheritance inherit = subEmitterInheritance;
+        if (inherit != null && inherit.lifetimeSecondsFactor() >= 0f && p.lifetime > 0) {
+            // the parent's remaining life (in seconds) scales the lifetime
+            p.lifetime = Math.max(1e-4f, p.lifetime * inherit.lifetimeSecondsFactor());
+        }
         Vec3 localPos = new Vec3();
         Vec3 localVel = new Vec3();
-        EmissionContext context = new EmissionContext(emitterT, (int) emitterAge, batchIndex, batchCount);
-        config.shape.sample(random, context, emitterMem, shapeMesh, localPos, localVel);
+        EmissionContext context = new EmissionContext(emitterT, (int) emitterAge, batchIndex, batchCount, emitterAge);
+        ShapeSetting.Result shapeResult = new ShapeSetting.Result();
+        config.shape.sample(random, context, emitterMem, shapeMesh, shapeImage, localPos, localVel, shapeResult);
+        if (shapeResult.removed) {
+            // the shape's texture mask cancelled it: nothing more is drawn for it, as in Photon
+            p.removed = true;
+            return p;
+        }
         if (config.simulationSpace == ParticleEmitterConfig.SimulationSpace.LOCAL) {
             p.basePos.set(localPos);
             p.storedVelocity.set(localVel);
@@ -364,6 +454,11 @@ public final class ParticleEmitterSim {
             p.storedVelocity.add(worldToSim.transformDirection(inherited));
         }
         float startSpeed = (float) config.startSpeed.get(emitterT, p.mem.of("start-speed"));
+        // align to direction: the sprite turns to the launch direction, flipped by a negative start speed
+        Vec3 alignDir = shapeResult.alignDirection;
+        if (alignDir != null && startSpeed < 0f) {
+            alignDir.mul(-1f);
+        }
         p.storedVelocity.mul(startSpeed);
         p.initialSize.set(config.startSize.get(emitterT, p.mem.of("start-size")));
         if (config.simulationSpace != ParticleEmitterConfig.SimulationSpace.LOCAL) {
@@ -371,13 +466,33 @@ public final class ParticleEmitterSim {
         }
         float toRad = (float) (Math.PI / 180.0);
         p.initialRotationRad.set(config.startRotation.get(emitterT, p.mem.of("start-rotation")).mul(toRad));
+        if (alignDir != null) {
+            float alignPitch = (float) -Math.atan2(alignDir.y, Math.hypot(alignDir.x, alignDir.z));
+            float alignYaw = (float) Math.atan2(alignDir.x, alignDir.z);
+            p.initialRotationRad.add(alignPitch, alignYaw, 0f);
+        }
         p.initialColor = (int) Math.round(config.startColor.get(emitterT, p.mem.of("start-color")));
+        if (shapeResult.tintArgb != 0xFFFFFFFF) {
+            p.initialColor = ColorMath.multiplyArgb(p.initialColor, shapeResult.tintArgb);
+        }
         if (colorTintArgb != -1) {
             p.initialColor = ColorMath.multiplyArgb(p.initialColor, colorTintArgb);
+        }
+        if (inherit != null) {
+            if (inherit.color() != null) {
+                p.initialColor = ColorMath.multiplyArgb(p.initialColor, inherit.color());
+            }
+            if (inherit.size() != null) {
+                p.initialSize.mul(inherit.size());
+            }
+            if (inherit.rotationRad() != null) {
+                p.initialRotationRad.add(inherit.rotationRad());
+            }
         }
         p.currentColor = p.initialColor;
         p.currentSize.set(p.initialSize);
         p.currentRotationRad.set(p.initialRotationRad);
+        p.simPosition.set(p.basePos);
         p.position.set(simToWorld.transformPosition(p.basePos));
         update(p, 1f);
         p.syncOrigin();
@@ -397,10 +512,12 @@ public final class ParticleEmitterSim {
         for (ParticleState p : particles) {
             updateTick(p, dt);
         }
+        triggerEvaluator.evaluate(particles);
         for (TrailEmitterSim trail : carriedTrails) {
             trail.tick(dt);
         }
         carriedTrails.removeIf(trail -> !trail.isAlive());
+        ribbonStrips.update();
         for (AraTrailSim trail : carriedAraTrails) {
             trail.tick(dt);
         }
@@ -457,7 +574,14 @@ public final class ParticleEmitterSim {
     // advances between ticks too, not only on them. The per-particle random values it reads were already drawn by the
     // tick's updateVisuals, so drawing does not touch the simulation's random stream.
     public UvRect uvAt(ParticleState p, float partial) {
-        return config.uvAnimation.enable() ? config.uvAnimation.getUvs(renderT(p, partial), p.mem) : UvRect.FULL;
+        return config.uvAnimation.enable()
+                ? config.uvAnimation.getUvs(renderT(p, partial), p.mem, p.velocity.length() * 20f,
+                (p.age + partial) / 20f) : UvRect.FULL;
+    }
+
+    // The sheet frame a model's UV0 is remapped into, or null when the sheet leaves models alone (legacy / switched off)
+    public UvRect modelUvFrame(ParticleState p, float partial) {
+        return config.uvAnimation.remapsModelUv() ? uvAt(p, partial) : null;
     }
 
     // Light levels {block, sky} at the fraction of the tick being drawn (Photon's getRealLight(partialTicks)). The
@@ -472,6 +596,7 @@ public final class ParticleEmitterSim {
 
     private void update(ParticleState p, float dt) {
         motion.updatePositionAndInternalVelocity(p, dt);
+        ParticleVisuals.integrateRotation(config, p, p.t(), dt);
         updateVisuals(p);
     }
 
@@ -491,13 +616,15 @@ public final class ParticleEmitterSim {
         ParticleVisuals.updateRotation(config, p, t);
         ParticleVisuals.updateLight(config, p, t);
         if (config.uvAnimation.enable()) {
-            p.currentUv = config.uvAnimation.getUvs(t, p.mem);
+            p.currentUv = config.uvAnimation.getUvs(t, p.mem, p.velocity.length() * 20f, p.age / 20f);
         }
         refreshRenderPosition(p, t);
     }
 
     private void refreshRenderPosition(ParticleState p, double t) {
-        p.position.set(simToWorld.transformPosition(motion.simPositionWithNoise(p, t)));
+        Vec3 sim = motion.simPositionWithNoise(p, t);
+        p.simPosition.set(sim);
+        p.position.set(simToWorld.transformPosition(sim));
     }
 
     SceneNode customNode(String id) {
@@ -509,7 +636,9 @@ public final class ParticleEmitterSim {
         if (!rol.enable() || rol.isLocal()) {
             return null;
         }
-        Vec3 degrees = rol.getRotationDegrees(renderT(p, partial), p.mem).mul((float) (Math.PI / 180.0));
+        Vec3 degrees = rol.mode() == RotationOverLifetime.Mode.ANGULAR_VELOCITY
+                ? p.accumOuterRotPrevRad.copy().lerp(p.accumOuterRotRad, partial)
+                : rol.getRotationDegrees(renderT(p, partial), p.mem).mul((float) (Math.PI / 180.0));
         Quat spin = Quat.euler(degrees);
         if (rol.space() == ValueSpace.CUSTOM) {
             SceneNode custom = customNode(rol.customSpaceId());

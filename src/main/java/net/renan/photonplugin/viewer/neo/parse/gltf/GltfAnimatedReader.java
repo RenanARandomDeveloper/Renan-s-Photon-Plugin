@@ -14,6 +14,8 @@ final class GltfAnimatedReader {
     private final GltfDocument doc;
     private final boolean flipV;
     private final List<SkinnedModel.Triangle> skinnedTriangles = new ArrayList<>();
+    // one submesh index per primitive in node order, even for one that adds nothing (as Photon does)
+    private int submesh;
     private GltfRig rig;
 
     GltfAnimatedReader(GltfDocument doc, boolean flipV) {
@@ -75,7 +77,11 @@ final class GltfAnimatedReader {
         Map<String, Object> mesh = MinimalJsonParser.asMap(meshes.get(meshIndex));
         int[] slots = skinIndex != null ? rig.skinJointSlots.get(skinIndex) : null;
         for (Object primitiveObj : MinimalJsonParser.asList(mesh.get("primitives"))) {
-            readPrimitiveAnimated(MinimalJsonParser.asMap(primitiveObj), world, slots, rigidSlot);
+            try {
+                readPrimitiveAnimated(MinimalJsonParser.asMap(primitiveObj), world, slots, rigidSlot);
+            } finally {
+                submesh++;
+            }
         }
     }
 
@@ -108,7 +114,7 @@ final class GltfAnimatedReader {
                 corner[1] = withSkinnedNormal(corner[1], faceNormal);
                 corner[2] = withSkinnedNormal(corner[2], faceNormal);
             }
-            skinnedTriangles.add(new SkinnedModel.Triangle(corner[0], corner[1], corner[2]));
+            skinnedTriangles.add(new SkinnedModel.Triangle(corner[0], corner[1], corner[2], submesh));
         }
     }
 

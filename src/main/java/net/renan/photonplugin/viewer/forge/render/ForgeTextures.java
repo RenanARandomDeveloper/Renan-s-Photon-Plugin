@@ -16,6 +16,8 @@ public final class ForgeTextures {
         return CIRCLE + String.format(Locale.ROOT, "%.4f", radius);
     }
 
+    // Photon 1 draws its glow and circle with shaders, so they are generated here: a white disc whose alpha fades
+    // smoothly out to the radius (the glow is the circle with radius 0.5).
     public static BufferedImage image(String ref) {
         float radius;
         if (GLOW.equals(ref)) {

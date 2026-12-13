@@ -11,8 +11,10 @@ import net.renan.photonplugin.viewer.common.render.texture.TintedTexture;
 import java.awt.*;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 // Decides what the frame shows (pass order, near-plane clipping, projection, texture placement, tint, ground grid and
 // lighting) and hands the result to a Rasterizer, which turns it into pixels on the CPU or the GPU. Which rasterizer is
@@ -26,6 +28,9 @@ public final class Java2DFxRenderer {
     private static final float GROUND_MIN_HALF = 3f;
     private static final float GROUND_MAX_HALF = 10_000f;
     private static final float GROUND_MARGIN = 1.08f;
+    // As many portals as the groups that have a mask; past this the extra groups open nothing (Photon allows 255 stencil
+    // ids, the rasterizers keep a mark plane per portal)
+    private static final int MAX_PORTALS = 8;
     private final TextureCache textures;
     private final TintCache tints = new TintCache();
     private final PreviewDiagnostics diagnostics;
@@ -80,6 +85,11 @@ public final class Java2DFxRenderer {
                 || Math.max(p0.y(), Math.max(p1.y(), p2.y())) < -1f || Math.min(p0.y(), Math.min(p1.y(), p2.y())) > height + 1f;
     }
 
+    private static RenderSettings.Portal portalOf(RenderItem item) {
+        RenderSettings settings = item.renderSettings();
+        return settings == null ? null : settings.portal();
+    }
+
     private void drawGroundLine(Graphics2D g2, Vec3 a, Vec3 b, Vec3 eye, Vec3 forward) {
         float da = new Vec3(a).sub(eye).dot(forward);
         float db = new Vec3(b).sub(eye).dot(forward);
@@ -122,6 +132,8 @@ public final class Java2DFxRenderer {
 
     // Order of a frame: backdrop, ground grid and light glow on the ground; normal items by pass; haze on top; and last
     // the gizmos (overlay items), from farthest to nearest.
+    // A frame is drawn in this order: ground and its light glow, the effect (portals first), haze, and the gizmos on
+    // top.
     private void renderFrame(Graphics2D backdrop, List<RenderItem> raw) {
         backdrop.setColor(BACKGROUND);
         backdrop.fillRect(0, 0, width, height);
@@ -144,14 +156,17 @@ public final class Java2DFxRenderer {
             }
         }
 
-        for (RenderItem item : orderForRendering(drawable)) {
-            switch (item) {
-                case RenderItem.RibbonSegmentItem r -> drawRibbonSegment(r);
-                case RenderItem.MeshTriangleItem t -> drawMeshTriangle(t);
-                case RenderItem.QuadItem q -> drawQuad(q);
-                default -> item.draw(this, item.drawsThroughRenderer() ? null : rasterizer.overlay(), width, height,
-                        camera);
+        List<RenderItem> ordered = orderForRendering(drawable);
+        boolean portals = rasterizer.drawsPortals() && ordered.stream().anyMatch(item -> portalOf(item) != null);
+        if (portals) {
+            drawPortals(ordered);
+        }
+        for (RenderItem item : ordered) {
+            RenderSettings.Portal portal = portalOf(item);
+            if (portals && portal != null && portal.role() != RenderSettings.Portal.Role.MASK) {
+                continue; // drawn by drawPortals (a hidden mask never draws itself)
             }
+            drawItem(item);
         }
 
         if (lighting != null) {
@@ -167,26 +182,104 @@ public final class Java2DFxRenderer {
         }
     }
 
-    // Groups the items by pass and orders the passes: opaque before translucent, then by orderInLayer. Within a pass,
-    // it only reorders (farthest to nearest) when the pass asks for distance sorting; otherwise it keeps arrival order.
-    private List<RenderItem> orderForRendering(List<RenderItem> items) {
-        Map<PassKey, List<RenderItem>> passes = new LinkedHashMap<>();
-        for (RenderItem item : items) {
-            passes.computeIfAbsent(passKeyOf(item), k -> new ArrayList<>()).add(item);
+    private void drawItem(RenderItem item) {
+        switch (item) {
+            case RenderItem.RibbonSegmentItem r -> drawRibbonSegment(r);
+            case RenderItem.MeshTriangleItem t -> drawMeshTriangle(t);
+            case RenderItem.QuadItem q -> drawQuad(q);
+            default -> item.draw(this, item.drawsThroughRenderer() ? null : rasterizer.overlay(), width, height,
+                    camera);
         }
-        List<Map.Entry<PassKey, List<RenderItem>>> ordered = new ArrayList<>(passes.entrySet());
-        ordered.sort(Comparator
-                .comparing((Map.Entry<PassKey, List<RenderItem>> e) -> e.getKey().translucent() ? 1 : 0)
-                .thenComparing(e -> e.getKey().orderInLayer()));
-        List<RenderItem> result = new ArrayList<>(items.size());
-        for (Map.Entry<PassKey, List<RenderItem>> entry : ordered) {
-            List<RenderItem> group = entry.getValue();
-            if (entry.getKey().sorting() == RenderSettings.VertexSorting.DISTANCE) {
-                group.sort(Java2DFxRenderer::compareDepthDescending);
+    }
+
+    // Photon's renderPortals, before the frame's other items: each group's masks open its portal where the alpha they
+    // draw is above their cutoff; then the contents that show around the portals (outside), then the ones that show
+    // through them (inside). A MASK draws again with the other items, over what it opened.
+    private void drawPortals(List<RenderItem> ordered) {
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        List<List<RenderItem>> batches = new ArrayList<>();
+        List<RenderSettings.Portal> batchPortals = new ArrayList<>();
+        for (RenderItem item : ordered) {
+            RenderSettings.Portal portal = portalOf(item);
+            if (portal == null || !portal.role().isMask()) {
+                continue;
             }
-            result.addAll(group);
+            int batch = -1;
+            for (int i = 0; i < batches.size(); i++) {
+                RenderSettings.Portal first = batchPortals.get(i);
+                if (first.groupName().equals(portal.groupName()) && first.cutoff() == portal.cutoff()) {
+                    batch = i;
+                    break;
+                }
+            }
+            if (batch < 0) {
+                batches.add(new ArrayList<>());
+                batchPortals.add(portal);
+                batch = batches.size() - 1;
+            }
+            batches.get(batch).add(item);
         }
-        return result;
+        for (int i = 0; i < batches.size(); i++) {
+            RenderSettings.Portal first = batchPortals.get(i);
+            Integer id = ids.get(first.groupName());
+            if (id == null) {
+                if (ids.size() >= MAX_PORTALS) {
+                    continue;
+                }
+                ids.put(first.groupName(), id = ids.size() + 1);
+            }
+            rasterizer.beginPortalMask(id, Math.max(0f, first.cutoff()));
+            try {
+                for (RenderItem item : batches.get(i)) {
+                    drawItem(item);
+                }
+            } finally {
+                rasterizer.endPortalMask();
+            }
+        }
+        drawPortalContents(ordered, ids, RenderSettings.Portal.Role.OUTSIDE);
+        drawPortalContents(ordered, ids, RenderSettings.Portal.Role.INSIDE);
+    }
+
+    // The contents of one role, in order; a run of the same group draws inside one begin/end
+    private void drawPortalContents(List<RenderItem> ordered, Map<String, Integer> ids,
+                                    RenderSettings.Portal.Role role) {
+        boolean inside = role == RenderSettings.Portal.Role.INSIDE;
+        String open = null;
+        for (RenderItem item : ordered) {
+            RenderSettings.Portal portal = portalOf(item);
+            if (portal == null || portal.role() != role) {
+                continue;
+            }
+            Integer id = ids.get(portal.groupName());
+            if (id == null && inside) {
+                continue; // no portal of its group opened: nothing of it shows through
+            }
+            if (id == null) {
+                if (open != null) {
+                    rasterizer.endPortalContent();
+                    open = null;
+                }
+                drawItem(item); // all of it is outside
+                continue;
+            }
+            if (!portal.groupName().equals(open)) {
+                if (open != null) {
+                    rasterizer.endPortalContent();
+                }
+                rasterizer.beginPortalContent(id, inside);
+                open = portal.groupName();
+            }
+            drawItem(item);
+        }
+        if (open != null) {
+            rasterizer.endPortalContent();
+        }
+    }
+
+    // Groups the items into draw buckets and orders them: see RenderOrder
+    private List<RenderItem> orderForRendering(List<RenderItem> items) {
+        return RenderOrder.order(items, camera == null ? null : camera.position());
     }
 
     private void drawMeshTriangle(RenderItem.MeshTriangleItem t) {
@@ -368,6 +461,7 @@ public final class Java2DFxRenderer {
         }
         BufferedImage base = textures.get(tex.texture());
         boolean blurred = textures.isBlurred(tex.texture());
+        particleColor = tex.particleColor(particleColor);
         float brightness = Math.max(vanillaLightCurve(blockLight), vanillaLightCurve(skyLight));
         float[] lit = null;
         if (tex.lit() && worldPos != null && lighting != null && lighting.hasLights()) {

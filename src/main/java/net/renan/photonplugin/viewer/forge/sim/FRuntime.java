@@ -9,6 +9,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+// One running copy of an effect (the main one or a sub-effect). It builds the objects of the effect under a root empty,
+// and counts how many are still alive. An object whose parent is missing, or would close a loop, hangs under the root.
 public final class FRuntime {
     public final ForgeSimulation sim;
     public final FEmpty root;

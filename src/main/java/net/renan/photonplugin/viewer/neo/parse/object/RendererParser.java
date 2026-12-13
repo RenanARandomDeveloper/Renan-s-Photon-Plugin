@@ -2,8 +2,10 @@ package net.renan.photonplugin.viewer.neo.parse.object;
 
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.common.model.RenderSettings;
+import net.renan.photonplugin.viewer.common.model.UvRect;
 import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 import net.renan.photonplugin.viewer.neo.model.number.NumberFunction;
+import net.renan.photonplugin.viewer.neo.model.number.Range;
 import net.renan.photonplugin.viewer.neo.model.scene.MaterialLayer;
 import net.renan.photonplugin.viewer.neo.model.scene.ModelSource;
 import net.renan.photonplugin.viewer.neo.model.setting.ParticleRendererSetting;
@@ -16,6 +18,7 @@ import net.renan.photonplugin.viewer.neo.parse.NbtValues;
 import net.renan.photonplugin.viewer.neo.parse.NumberFunctionParser;
 import net.renan.photonplugin.viewer.neo.parse.mesh.ModelSourceParser;
 
+import java.util.ArrayList;
 import java.util.List;
 
 final class RendererParser {
@@ -33,6 +36,10 @@ final class RendererParser {
             default -> RenderMode.BILLBOARD;
         };
         FacingMode facingMode = switch (r.getString("facingMode", "DEFAULT")) {
+            case "FACING_CAMERA" -> FacingMode.FACING_CAMERA;
+            case "WORLD" -> FacingMode.WORLD;
+            case "LOCAL" -> FacingMode.LOCAL;
+            case "VELOCITY" -> FacingMode.VELOCITY;
             case "ROTATE_Y" -> FacingMode.ROTATE_Y;
             case "LOOKAT_Y" -> FacingMode.LOOKAT_Y;
             case "LOOKAT_XYZ" -> FacingMode.LOOKAT_XYZ;
@@ -56,15 +63,25 @@ final class RendererParser {
         List<MaterialLayer> materials = MaterialParser.parseMaterials(r);
         return new ParticleRendererSetting(renderMode, facingMode, facingDirection, parseRenderSettings(r),
                 r.getFloat("velocityScale", 0), r.getFloat("lengthScale", 2), pivot, modelSource, materials,
-                r.getBoolean("shade", true));
+                r.getBoolean("shade", true), NbtValues.parseVec3(r.getList("pivot"), 0, 0, 0),
+                r.getFloat("cameraVelocityScale", 0), r.getFloat("maxParticleSize", 0.5f),
+                r.getBoolean("freeformStretching", false), r.getBoolean("rotateWithStretchDirection", true),
+                r.getBoolean("legacyStretch", false));
     }
 
     static RenderSettings parseRenderSettings(NbtTag.CompoundTag r) {
         RenderSettings.Layer layer = "Opaque".equals(r.getString("layer", "Translucent"))
                 ? RenderSettings.Layer.OPAQUE : RenderSettings.Layer.TRANSLUCENT;
-        RenderSettings.VertexSorting sorting = "DISTANCE".equalsIgnoreCase(r.getString("vertexSortingMode", "NONE"))
-                ? RenderSettings.VertexSorting.DISTANCE : RenderSettings.VertexSorting.NONE;
-        return new RenderSettings(layer, r.getInt("orderInLayer", 0), sorting);
+        RenderSettings.VertexSorting sorting = RenderSettings.VertexSorting.parse(r.getString("vertexSortingMode", "NONE"));
+        // adds the sorting layer, sort-by-distance and the fudge; files without them sort as before
+        NbtTag.CompoundTag portalTag = r.getCompound("portal");
+        RenderSettings.Portal portal = portalTag.getBoolean("_enable", false)
+                ? new RenderSettings.Portal(RenderSettings.Portal.Role.parse(portalTag.getString("role", "MASK")),
+                portalTag.getString("group", "default"), portalTag.getFloat("cutoff", 0.5f))
+                : null;
+        return new RenderSettings(layer, r.getInt("orderInLayer", 0), sorting, r.getInt("sortingLayer", 0),
+                r.getBoolean("sortByDistance", false), r.getFloat("sortingFudge", 0f), List.of(), null, null,
+                portal);
     }
 
     static UvAnimation parseUvAnimation(NbtTag.CompoundTag uv) {
@@ -77,7 +94,34 @@ final class RendererParser {
         NumberFunction frameOverTime = NumberFunctionParser.parse(uv.get("frameOverTime"), 0);
         NumberFunction startFrame = NumberFunctionParser.parse(uv.get("startFrame"), 0);
         float cycle = uv.getFloat("cycle", 1);
-        return new UvAnimation(enable, tiles[0], tiles[1], animation, frameOverTime, startFrame, cycle);
+        UvAnimation.Mode mode = "Sprites".equals(uv.getString("mode", "Grid"))
+                ? UvAnimation.Mode.SPRITES : UvAnimation.Mode.GRID;
+        UvAnimation.RowMode rowMode = switch (uv.getString("rowMode", "Random")) {
+            case "Custom" -> UvAnimation.RowMode.CUSTOM;
+            case "MeshIndex" -> UvAnimation.RowMode.MESH_INDEX;
+            default -> UvAnimation.RowMode.RANDOM;
+        };
+        UvAnimation.TimeMode timeMode = switch (uv.getString("timeMode", "Lifetime")) {
+            case "Speed" -> UvAnimation.TimeMode.SPEED;
+            case "FPS" -> UvAnimation.TimeMode.FPS;
+            default -> UvAnimation.TimeMode.LIFETIME;
+        };
+        NbtTag.CompoundTag range = uv.getCompound("speedRange");
+        Range speedRange = range.has("a") || range.has("b")
+                ? new Range(range.getFloat("a", 0), range.getFloat("b", 1)) : UvAnimation.DEFAULT_SPEED_RANGE;
+        List<UvRect> sprites = new ArrayList<>();
+        NbtTag.ListTag spriteList = uv.getCompound("_additional").getList("sprites");
+        if (spriteList != null) {
+            for (int i = 0; i < spriteList.size(); i++) {
+                if (spriteList.get(i) instanceof NbtTag.CompoundTag s) {
+                    sprites.add(new UvRect(s.getFloat("u0", 0), s.getFloat("v0", 0), s.getFloat("u1", 1),
+                            s.getFloat("v1", 1)));
+                }
+            }
+        }
+        return new UvAnimation(enable, tiles[0], tiles[1], animation, frameOverTime, startFrame, cycle, mode, rowMode,
+                uv.getInt("rowIndex", 0), timeMode, uv.getFloat("fps", 20f), speedRange,
+                uv.getBoolean("legacyChannels", false), uv.getBoolean("applyToUV0", true), sprites);
     }
 
     private static int[] parseTiles(NbtTag tag) {

@@ -15,6 +15,20 @@ public interface PreviewSimulation {
 
     void tick(float ticks);
 
+    // Gives the effect a path to follow in the preview (see PreviewMotion). The default ignores it, for simulations that
+    // cannot move.
+    default void setPreviewMotion(PreviewMotion motion) {
+    }
+
+    // The path the effect follows now, and what the preview found about the effect's need for movement
+    default PreviewMotion previewMotion() {
+        return PreviewMotion.NONE;
+    }
+
+    default PreviewMotionAdvice motionAdvice() {
+        return PreviewMotionAdvice.NONE;
+    }
+
     void restart();
 
     // Ends the effect the way the game does when it is stopped: nothing new starts and what shows finishes on its own.

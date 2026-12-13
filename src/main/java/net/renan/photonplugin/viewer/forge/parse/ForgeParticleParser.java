@@ -24,6 +24,8 @@ final class ForgeParticleParser {
         p.simulationSpace = ForgeNbt.enumValue(c, "simulationSpace", Space.class, p.simulationSpace);
         p.maxParticles = ForgeNbt.integer(c, "maxParticles", p.maxParticles);
 
+        // A config saved before simulationSpace existed: startSize is one number for all three axes, startRotation is
+        // read with x and z swapped, and the space is World.
         if (!c.has("simulationSpace")) {
             FNum size = FNum.parse(c.get("startSize"), 0.1);
             p.startSize = new FNum3(size, size, size);
@@ -81,6 +83,7 @@ final class ForgeParticleParser {
         CompoundTag sol = c.getCompound("sizeOverLifetime");
         ForgeFields.toggle(sol, p.sizeOverLifetime);
         p.sizeOverLifetime.size = ForgeFields.fn3(sol, "size", p.sizeOverLifetime.size);
+        // Older files save one "scale" for all three axes.
         if (sol.has("scale")) {
             FNum scale = FNum.parse(sol.get("scale"), 1);
             p.sizeOverLifetime.size = new FNum3(scale, scale, scale);

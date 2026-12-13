@@ -6,20 +6,29 @@ import net.renan.photonplugin.viewer.common.render.PreviewDiagnostics;
 import net.renan.photonplugin.viewer.common.render.asset.AssetResolver;
 import net.renan.photonplugin.viewer.neo.model.mesh.ObjMesh;
 import net.renan.photonplugin.viewer.neo.model.scene.ModelSource;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeImage;
+import net.renan.photonplugin.viewer.neo.model.shape.ShapeImageSource;
 import net.renan.photonplugin.viewer.neo.model.skin.SkinnedModel;
 import net.renan.photonplugin.viewer.neo.parse.FxNbtParser;
 import net.renan.photonplugin.viewer.neo.parse.gltf.GltfMeshParser;
 import net.renan.photonplugin.viewer.neo.parse.mesh.JsonModelMeshParser;
 import net.renan.photonplugin.viewer.neo.parse.mesh.ObjMeshParser;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
-public final class MeshCache {
+// Meshes for the simulation, and the images of shape texture masks (the simulation takes this as its mesh resolver and
+// asks it for the images too)
+public final class MeshCache implements Function<ModelSource, ObjMesh>, ShapeImageSource {
+    private static final long MAX_SHAPE_IMAGE_PIXELS = 4096L * 4096L;
     private static final Map<String, String> BUILTIN_MESH_MODELS = Map.of(
             "cube", "photon:models/cube.obj",
             "sphere", "photon:models/sphere.obj",
@@ -33,6 +42,7 @@ public final class MeshCache {
     private final Map<String, ObjMesh> cache = new HashMap<>();
     private final PreviewDiagnostics diagnostics;
     private final SkinnedModelCache skinnedModelCache;
+    private final Map<String, ShapeImage> shapeImages = new HashMap<>();
 
     public MeshCache(List<File> assetRoots, PreviewDiagnostics diagnostics) {
         this(new AssetResolver(assetRoots, diagnostics), diagnostics);
@@ -47,7 +57,7 @@ public final class MeshCache {
     private static ObjMesh bindPoseOf(SkinnedModel model) {
         List<ObjMesh.Triangle> triangles = new ArrayList<>();
         for (var t : model.triangles()) {
-            triangles.add(new ObjMesh.Triangle(toPlain(t.a()), toPlain(t.b()), toPlain(t.c())));
+            triangles.add(new ObjMesh.Triangle(toPlain(t.a()), toPlain(t.b()), toPlain(t.c()), null, 1f, t.submesh()));
         }
         return new ObjMesh(triangles);
     }
@@ -62,6 +72,51 @@ public final class MeshCache {
 
     public ObjMesh get(ModelSource source) {
         return get(source, 0);
+    }
+
+    @Override
+    public ObjMesh apply(ModelSource source) {
+        return get(source);
+    }
+
+    // The pixels of a shape texture mask; null (with one warning) when the file is missing or unreadable, in which case
+    // the effect plays as if the mask were off.
+    @Override
+    public ShapeImage shapeImage(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return null;
+        }
+        if (shapeImages.containsKey(reference)) {
+            return shapeImages.get(reference);
+        }
+        ShapeImage image = loadShapeImage(reference);
+        shapeImages.put(reference, image);
+        return image;
+    }
+
+    private ShapeImage loadShapeImage(String reference) {
+        AssetResolver.Resolved resolved = resolver.resolve(reference);
+        if (resolved == null && !reference.toLowerCase(java.util.Locale.ROOT).endsWith(".png")) {
+            resolved = resolver.resolve(reference + ".png");
+        }
+        if (resolved == null) {
+            diagnostics.warn("FX viewer: shape texture mask not found: \"" + reference + "\" (the shape emits as if it had no mask)");
+            return null;
+        }
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(resolved.bytes()));
+            if (image == null || (long) image.getWidth() * image.getHeight() > MAX_SHAPE_IMAGE_PIXELS) {
+                diagnostics.warn("FX viewer: shape texture mask can't be read (or is too large): \"" + reference + "\"");
+                return null;
+            }
+            int width = image.getWidth();
+            int height = image.getHeight();
+            int[] argb = image.getRGB(0, 0, width, height, null, 0, width);
+            return new ShapeImage(width, height, argb);
+        } catch (Exception | LinkageError error) {
+            diagnostics.warn("FX viewer: shape texture mask can't be read: \"" + reference + "\" (" + error.getMessage() + ")");
+            return null;
+        }
     }
 
     private ObjMesh get(ModelSource source, int depth) {

@@ -10,8 +10,12 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
+// Reads a glTF or GLB document: the buffers (the GLB's own binary chunk, or base64 data: URIs, since external files are
+// not supported) and the accessors, as float arrays. An accessor that is sparse, too big or does not fit its buffer
+// gives null, so the caller skips it; a buffer that cannot be read throws.
 final class GltfDocument {
     static final int MAX_NODE_DEPTH = 64;
+    // Largest number of elements an accessor may declare, so a broken file cannot ask for huge arrays.
     private static final int MAX_ACCESSOR_COUNT = 4_000_000;
 
     private final Map<String, Object> root;
@@ -33,6 +37,7 @@ final class GltfDocument {
         return out;
     }
 
+    // The last element has to end inside the buffer. It is worked out in long, so a large stride cannot overflow.
     private static boolean fitsInBuffer(int base, int count, int stride, int elementSize, int bufferLimit) {
         if (base < 0 || count <= 0 || count > MAX_ACCESSOR_COUNT || stride < elementSize || elementSize < 0) {
             return false;
@@ -41,6 +46,8 @@ final class GltfDocument {
         return lastElementEnd <= bufferLimit;
     }
 
+    // componentType is the glTF code: 5120 byte, 5121 unsigned byte, 5122 short, 5123 unsigned short, 5125 unsigned
+    // int, 5126 float. Normalized integers become 0..1 (unsigned) or -1..1 (signed).
     private static float readComponent(ByteBuffer data, int at, int componentType, boolean normalized) {
         return switch (componentType) {
             case 5120 -> normalized ? Math.max(data.get(at) / 127f, -1f) : data.get(at);
@@ -76,6 +83,7 @@ final class GltfDocument {
         return MinimalJsonParser.asList(root.get(name));
     }
 
+    // The root nodes of the scene the file selects (the first one by default).
     List<Integer> sceneRoots() {
         List<Object> scenes = list("scenes");
         List<Integer> roots = new ArrayList<>();
@@ -91,6 +99,7 @@ final class GltfDocument {
 
     // A triangle-list primitive; null if it is not drawable. withJoints: also reads JOINTS_0 and WEIGHTS_0.
     Primitive primitive(Map<String, Object> primitive, boolean withJoints) {
+        // Only triangle lists (mode 4) are drawn.
         int mode = (int) MinimalJsonParser.asDouble(primitive.get("mode"), 4);
         if (mode != 4) {
             return null;
@@ -151,6 +160,8 @@ final class GltfDocument {
         }
     }
 
+    // An accessor with no bufferView reads as zeros, as the glTF format says. A byteStride of 0 means the elements are
+    // tightly packed.
     float[] readAccessor(int index, int components) {
         List<Object> accessors = list("accessors");
         if (index < 0 || index >= accessors.size()) {
@@ -193,6 +204,7 @@ final class GltfDocument {
         return out;
     }
 
+    // Indices can only be unsigned byte, short or int.
     private int[] readIndices(int index) {
         List<Object> accessors = list("accessors");
         if (index < 0 || index >= accessors.size()) {

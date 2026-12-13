@@ -1,5 +1,6 @@
 package net.renan.photonplugin.viewer.neo.model.shape;
 
+// A timeline expression uses the same evaluator, with t as the time and all the random values at 0.
 public final class TimelineExpression {
     private final ShapeExpression expression;
 

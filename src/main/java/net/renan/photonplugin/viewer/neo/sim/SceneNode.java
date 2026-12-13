@@ -19,6 +19,9 @@ public final class SceneNode {
     private SceneNode parent;
     private Mat4 localToWorld = Mat4.identity();
     private Mat4 worldToLocal = Mat4.identity();
+    // The "self" gate and time scale come from the timeline of the effect the node is in. The "inner" ones come from
+    // the timeline of the effect an instance places, and only apply to the instance's own node: this way the two do not
+    // mix.
     private boolean selfActive = true;
     private boolean selfVisible = true;
     private float selfTimeScale = 1f;
@@ -86,6 +89,8 @@ public final class SceneNode {
         copyRotation(q, local.rotation());
     }
 
+    // Recomputes the world transform of this node and all below it; it has to run on the root after local transforms
+    // change. The world scale is just the product of the scales up the chain.
     public void refresh() {
         Mat4 localMatrix = Mat4.fromTRS(local.position(), local.rotation(), local.scale());
         if (parent == null) {
@@ -156,6 +161,7 @@ public final class SceneNode {
         windingDown = true;
     }
 
+    // Active and visible need every ancestor to be so, and the time scale multiplies down the hierarchy.
     public boolean isActive() {
         return enabled && selfActive && innerActive && (parent == null || parent.isActive());
     }
@@ -168,6 +174,7 @@ public final class SceneNode {
         return Math.max(0f, selfTimeScale * innerTimeScale) * (parent == null ? 1f : parent.timeScale());
     }
 
+    // Like isActive, but without the inner gate: whether the effect that contains the instance lets it run.
     public boolean isOuterActive() {
         return enabled && selfActive && (parent == null || parent.isActive());
     }

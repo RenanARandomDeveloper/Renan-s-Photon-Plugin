@@ -8,7 +8,7 @@ public final class Placement {
     private Placement() {
     }
 
-    // Java2D path adjustment for a clip vertex (ShapeSpanIterator): the pixel-center rule now sees each vertex at
+    // Java2D path adjustment for a clip vertex (ShapeSpanIterator): the pixel-center rule sees each vertex at
     // floor(v + 0.25) + 0.25.
     public static float snap(float v) {
         return (float) Math.floor(v + 0.25f) + 0.25f;

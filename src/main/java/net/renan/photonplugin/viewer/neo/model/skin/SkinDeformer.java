@@ -19,6 +19,8 @@ public final class SkinDeformer {
         this.skinMatrices = new Mat4[joints];
     }
 
+    // Samples the clip over the rest pose and works out each joint's skin matrix (world transform times inverse bind).
+    // Joints come after their parents, so one pass is enough.
     public void pose(AnimationClip clip, float time) {
         System.arraycopy(skeleton.restTrs(), 0, trs, 0, trs.length);
         if (clip != null) {
@@ -38,11 +40,13 @@ public final class SkinDeformer {
         List<ObjMesh.Triangle> out = new ArrayList<>(rest.size());
         for (SkinnedModel.Triangle triangle : rest) {
             out.add(new ObjMesh.Triangle(deformVertex(triangle.a()), deformVertex(triangle.b()),
-                    deformVertex(triangle.c())));
+                    deformVertex(triangle.c()), null, 1f, triangle.submesh()));
         }
         return out;
     }
 
+    // Linear blend skinning: the position and the normal are blended with the weights of the joints; a vertex with no
+    // weight stays where it is.
     private ObjMesh.Vertex deformVertex(SkinnedModel.Vertex vertex) {
         int[] joints = vertex.joints();
         float[] weights = vertex.weights();

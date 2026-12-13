@@ -3,10 +3,7 @@ package net.renan.photonplugin.viewer.neo.render;
 import net.renan.photonplugin.viewer.common.math.ColorMath;
 import net.renan.photonplugin.viewer.common.math.Quat;
 import net.renan.photonplugin.viewer.common.math.Vec3;
-import net.renan.photonplugin.viewer.common.model.BlendMode;
-import net.renan.photonplugin.viewer.common.model.IMaterial;
-import net.renan.photonplugin.viewer.common.model.TextureMaterial;
-import net.renan.photonplugin.viewer.common.model.UvRect;
+import net.renan.photonplugin.viewer.common.model.*;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.neo.model.mesh.ObjMesh;
@@ -23,6 +20,7 @@ import net.renan.photonplugin.viewer.neo.model.skin.AnimationClip;
 import net.renan.photonplugin.viewer.neo.model.skin.SkinDeformer;
 import net.renan.photonplugin.viewer.neo.model.skin.SkinnedModel;
 import net.renan.photonplugin.viewer.neo.sim.FxSceneSimulation;
+import net.renan.photonplugin.viewer.neo.sim.SceneNode;
 import net.renan.photonplugin.viewer.neo.sim.particle.ParticleEmitterSim;
 import net.renan.photonplugin.viewer.neo.sim.particle.ParticleState;
 import net.renan.photonplugin.viewer.neo.sim.trail.AraTrailSim;
@@ -33,7 +31,9 @@ import net.renan.photonplugin.viewer.neo.sim.world.FogVolumeSim;
 import net.renan.photonplugin.viewer.neo.sim.world.LightSim;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class NeoItemGatherer {
     private final MeshCache meshes;
@@ -103,6 +103,49 @@ public final class NeoItemGatherer {
         return Math.max(60, Math.min(255, Math.round(v * 255f)));
     }
 
+    // Photon's model shader: UV0 = mix(frame.xy, frame.zw, uv) when the sheet drives it
+    private static float remapU(UvRect frame, float u) {
+        return frame == null ? u : frame.u0() + u * (frame.u1() - frame.u0());
+    }
+
+    private static float remapV(UvRect frame, float v) {
+        return frame == null ? v : frame.v0() + v * (frame.v1() - frame.v0());
+    }
+
+    // The camera's orientation as Minecraft's Camera.rotation(): +X right, +Y up, -Z forward
+    static Quat cameraRotation(PreviewCamera camera) {
+        return Quat.fromBasis(camera.right(), camera.up(), camera.forward().mul(-1f));
+    }
+
+    // The settings an object's items carry: its sorting groups, and, for sort-by-distance, its own identity and place
+    private static RenderSettings sortContext(FxSceneSimulation sim, RenderSettings settings, SceneNode node, Object owner,
+                                              Map<SceneNode, SortGroup> cache) {
+        if (node == null) {
+            return settings;
+        }
+        List<SortGroup> groups = sim.sortGroupsOf(node, cache);
+        if (groups.isEmpty() && !settings.sortByDistance()) {
+            return settings;
+        }
+        return settings.withContext(groups, node.world().position().copy(), owner);
+    }
+
+    // What the particles of one block are drawn in order of, farthest key first: the distance to the camera for the
+    // distance modes, the depth along the view for the depth modes (Photon's ParticleSorter, the reverse modes negated),
+    // and the age for the age modes
+    private static float sortKey(RenderSettings.VertexSorting mode, Vec3 at, Vec3 camPos, PreviewCamera camera,
+                                 ParticleState p) {
+        float key = switch (mode) {
+            case DISTANCE_REVERSE -> -new Vec3(at).sub(camPos).length();
+            case DEPTH -> camera.depthOf(at);
+            case DEPTH_REVERSE -> -camera.depthOf(at);
+            case OLDEST_IN_FRONT -> -p.age;
+            case YOUNGEST_IN_FRONT -> p.age;
+            default -> new Vec3(at).sub(camPos).length();
+        };
+        return Float.isFinite(key) ? key : 0f;
+    }
+
     // Gathers everything the scene draws this frame into render items: particles (as a mesh when the mode is MODEL and
     // it exists, otherwise one item per material layer), beams and other objects. The depth stored in each item
     // (distance to the camera) is used by the renderer for ordering.
@@ -115,6 +158,9 @@ public final class NeoItemGatherer {
     public List<RenderItem> gather(FxSceneSimulation sim, PreviewCamera camera, float partial) {
         List<RenderItem> items = new ArrayList<>();
         Vec3 camPos = camera.position();
+        // Camera Anchor objects ride the camera: move them before anything is placed in the frame
+        sim.syncCameraAnchors(camPos, cameraRotation(camera));
+        Map<SceneNode, SortGroup> sortGroups = new HashMap<>();
 
         for (ParticleEmitterSim pe : sim.allParticleEmittersIncludingSubInstances()) {
             if (!pe.isVisible()) {
@@ -124,25 +170,34 @@ public final class NeoItemGatherer {
             if (renderer.materials().isEmpty() || renderer.renderMode() == RenderMode.NONE) {
                 continue;
             }
-            for (ParticleState p : pe.particles()) {
+            RenderSettings settings = sortContext(sim, renderer.renderSettings(), pe.node(), pe, sortGroups);
+            RenderSettings.VertexSorting mode = settings.vertexSorting();
+            List<ParticleState> particles = pe.particles();
+            // oldest-in-front breaks ties by newest serial first, which is the reverse of arrival order
+            boolean reversed = mode == RenderSettings.VertexSorting.OLDEST_IN_FRONT;
+            for (int index = 0; index < particles.size(); index++) {
+                ParticleState p = particles.get(reversed ? particles.size() - 1 - index : index);
                 if (p.delay > 0) {
                     continue;
                 }
                 Pose pose = Pose.of(pe, p, partial);
                 boolean drewAsMesh = renderer.renderMode() == RenderMode.MODEL
-                        && addMeshTriangles(items, p, pose, renderer, renderer.materials().get(0), camera, pe,
+                        && addMeshTriangles(items, p, pose, renderer, settings, renderer.materials().get(0), camera, pe,
                         partial, sim.playbackTime() / 20f);
                 if (!drewAsMesh) {
                     UvRect uv = pe.uvAt(p, partial);
                     int[] light = pe.lightAt(p, partial);
-                    float depth = new Vec3(pose.position()).sub(camPos).length();
+                    float depth = sortKey(mode, pose.position(), camPos, camera, p);
                     for (MaterialLayer layer : renderer.materials()) {
                         items.add(new NeoParticleItem(pose.position().copy(), p.velocity.copy(), pose.size().copy(),
                                 pose.rotationRad().copy(), pose.color(), light[0], light[1], uv,
                                 layer.material(), layer.blendMode(), renderer.renderMode(), renderer.facingMode(),
                                 renderer.velocityScale(), renderer.lengthScale(), renderer.facingDirection(),
-                                pe.simSpaceScale(), pe.simSpaceRotation(), layer.cull(), renderer.renderSettings(), depth,
-                                pe.outerRotationOverLifetime(p, partial)));
+                                pe.simSpaceScale(), pe.simSpaceRotation(), layer.cull(), settings, depth,
+                                pe.outerRotationOverLifetime(p, partial), renderer.pivot(), renderer.maxParticleSize(),
+                                renderer.freeformStretching(), renderer.rotateWithStretchDirection(),
+                                renderer.legacyStretch(), pe.node().world().rotation(),
+                                renderer.cameraVelocityScale()));
                     }
                 }
             }
@@ -152,6 +207,7 @@ public final class NeoItemGatherer {
             if (beam.config().materials.isEmpty() || !beam.isVisible()) {
                 continue;
             }
+            RenderSettings beamSettings = sortContext(sim, beam.config().renderSettings, beam.node(), beam, sortGroups);
             Vec3 from = beam.from();
             Vec3 to = beam.to();
             float depth = (new Vec3(from).add(to).mul(0.5f)).sub(camPos).length();
@@ -161,7 +217,7 @@ public final class NeoItemGatherer {
             int[] light = beam.light(partial);
             for (MaterialLayer layer : beam.config().materials) {
                 items.add(new RenderItem.RibbonSegmentItem(from, to, width, width, color, color, light[0], light[1],
-                        layer.material(), layer.blendMode(), uv, beam.config().renderSettings, null, null, depth));
+                        layer.material(), layer.blendMode(), uv, beamSettings, null, null, depth));
             }
         }
 
@@ -169,13 +225,14 @@ public final class NeoItemGatherer {
             if (trail.config().materials.isEmpty() || !trail.isVisible()) {
                 continue;
             }
+            RenderSettings trailSettings = sortContext(sim, trail.config().renderSettings, trail.node(), trail, sortGroups);
             int[] light = trail.light(partial);
             for (TrailEmitterSim.Segment seg : trail.buildSegments(camPos, partial)) {
                 float depth = new Vec3(seg.a()).add(seg.b()).mul(0.5f).sub(camPos).length();
                 for (MaterialLayer layer : trail.config().materials) {
                     items.add(new RenderItem.RibbonSegmentItem(seg.a(), seg.b(), seg.widthA(), seg.widthB(),
                             seg.colorA(), seg.colorB(), light[0], light[1], layer.material(), layer.blendMode(), seg.uv(),
-                            trail.config().renderSettings, seg.sideA(), seg.sideB(), depth));
+                            trailSettings, seg.sideA(), seg.sideB(), depth));
                 }
             }
         }
@@ -184,6 +241,8 @@ public final class NeoItemGatherer {
             if (araTrail.config().materials.isEmpty() || !araTrail.isVisible()) {
                 continue;
             }
+            RenderSettings araSettings = sortContext(sim, araTrail.config().renderSettings, araTrail.node(), araTrail,
+                    sortGroups);
             for (List<AraTrailSim.RenderVertex> span : araTrail.buildRenderSpans(camPos, partial)) {
                 for (int i = 0; i < span.size() - 1; i++) {
                     AraTrailSim.RenderVertex v0 = span.get(i);
@@ -197,7 +256,7 @@ public final class NeoItemGatherer {
                     for (MaterialLayer layer : araTrail.config().materials) {
                         items.add(new RenderItem.RibbonSegmentItem(v0.position(), v1.position(),
                                 v0.thickness() * 2f, v1.thickness() * 2f, v0.color(), v1.color(), 15, 15, layer.material(),
-                                layer.blendMode(), uv, araTrail.config().renderSettings, v0.bitangent(),
+                                layer.blendMode(), uv, araSettings, v0.bitangent(),
                                 v1.bitangent(), depth));
                     }
                 }
@@ -241,13 +300,14 @@ public final class NeoItemGatherer {
             ColliderConfig cfg = collider.config();
             Vec3 center = collider.node().localToWorld().transformPosition(new Vec3());
             items.add(new NeoColliderGizmoItem(collider.node().localToWorld(), cfg.shape(), cfg.size(), cfg.radius(),
-                    cfg.trigger(), new Vec3(center).sub(camPos).length()));
+                    cfg.height(), cfg.direction(), cfg.trigger(), new Vec3(center).sub(camPos).length()));
         }
         return items;
     }
 
     private boolean addMeshTriangles(List<RenderItem> items, ParticleState p, Pose pose,
-                                     ParticleRendererSetting renderer, MaterialLayer layer, PreviewCamera camera,
+                                     ParticleRendererSetting renderer, RenderSettings settings, MaterialLayer layer,
+                                     PreviewCamera camera,
                                      ParticleEmitterSim pe, float partial, float sharedClockSeconds) {
         Vec3 camPos = camera.position();
         ModelSource source = renderer.modelSource();
@@ -298,6 +358,7 @@ public final class NeoItemGatherer {
         }
         Vec3 scale = new Vec3(pose.size()).mul(pe.simSpaceScale());
         int[] light = pe.lightAt(p, partial);
+        UvRect frame = pe.modelUvFrame(p, partial);
         for (ObjMesh.Triangle tri : triangles) {
             Vec3 worldA = toWorld(tri.a().position(), pose, pivot, modelRotation, scale);
             Vec3 worldB = toWorld(tri.b().position(), pose, pivot, modelRotation, scale);
@@ -310,7 +371,7 @@ public final class NeoItemGatherer {
                 continue;
             }
 
-            float depth = new Vec3(centroid).sub(camPos).length();
+            float depth = sortKey(settings.vertexSorting(), centroid, camPos, camera, p);
             IMaterial material = tri.textureOverride() != null
                     ? new TextureMaterial(tri.textureOverride(), new float[]{0, 0, 0}, true, 0.1f, false)
                     : layer.material();
@@ -319,8 +380,9 @@ public final class NeoItemGatherer {
                     : ColorMath.multiplyArgb(pose.color(), ColorMath.pack(255,
                     Math.round(tri.shade() * 255), Math.round(tri.shade() * 255), Math.round(tri.shade() * 255)));
             items.add(new RenderItem.MeshTriangleItem(worldA, worldB, worldC,
-                    tri.a().u(), tri.a().v(), tri.b().u(), tri.b().v(), tri.c().u(), tri.c().v(),
-                    shadedColor, light[0], light[1], material, blendMode, renderer.renderSettings(), depth));
+                    remapU(frame, tri.a().u()), remapV(frame, tri.a().v()), remapU(frame, tri.b().u()),
+                    remapV(frame, tri.b().v()), remapU(frame, tri.c().u()), remapV(frame, tri.c().v()),
+                    shadedColor, light[0], light[1], material, blendMode, settings, depth));
         }
         return true;
     }

@@ -10,6 +10,8 @@ public final class FCollision {
         this.floor = floor;
     }
 
+    // Moves the box against the floor one axis at a time, in the order Minecraft uses: Y first, then the horizontal
+    // axis with the larger move, then the other one.
     public Vec3 collide(Vec3 move, Box body) {
         double dx = move.x;
         double dy = move.y;
@@ -40,6 +42,8 @@ public final class FCollision {
         return new Vec3((float) dx, (float) dy, (float) dz);
     }
 
+    // How far the box can move on this axis before it touches the floor; nothing blocks it if it does not overlap the
+    // floor on the other two axes.
     private double clip(Axis axis, Box m, double distance) {
         if (Math.abs(distance) < EPSILON) {
             return 0.0;

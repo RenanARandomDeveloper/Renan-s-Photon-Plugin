@@ -19,6 +19,8 @@ public final class SceneLoader {
         return parse(bytes, mode, project, InstanceSources.none(), null);
     }
 
+    // The editions do not mix: a Forge file in the NeoForge viewer, or the reverse, is rejected with an error that
+    // names both editions. "project" is a project file instead of an exported .fx.
     public static LoadedScene parse(byte[] bytes, PreviewMode mode, boolean project, InstanceSources sources,
                                     ResourceId as) throws IOException {
         NbtTag.CompoundTag root = NbtReader.readCompressed(bytes);

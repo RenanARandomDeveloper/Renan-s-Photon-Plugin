@@ -2,6 +2,8 @@ package net.renan.photonplugin.viewer.neo.model.shape;
 
 import net.mcreator.ui.init.L10N;
 
+// A small expression evaluator for shapes and timelines. The variables are t, PI and randomA to randomE; it has + - * /
+// ^, comparisons that give 1 or 0, and and / or.
 final class ShapeExpression {
     private static final String[] VARIABLES = {"t", "PI", "randomA", "randomB", "randomC", "randomD", "randomE"};
     private final Node root;

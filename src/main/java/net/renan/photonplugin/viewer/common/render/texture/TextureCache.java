@@ -183,7 +183,7 @@ public final class TextureCache {
         blurred.add(key);
         float[] glow = k.emission();
         return new TextureMaterial(key, new float[]{glow[0], glow[1], glow[2]}, true, opaque ? 0.5f : k.alphaClip(), 0,
-                k.litIntensity());
+                k.litIntensity(), k.vertexColorMode());
     }
 
     // Queries the library only once per graph, also storing the absence (NO_GRAPH_TEXTURE) so the search is not

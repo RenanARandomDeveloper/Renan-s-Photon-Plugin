@@ -4,6 +4,8 @@ import net.renan.photonplugin.viewer.common.model.TextureMaterial;
 
 import java.awt.image.BufferedImage;
 
+// A texture with its color applied. The tinted pixels come from the TintCache and are only worked out the first time
+// tint() is called. A swatch is a small flat texture of one color, used when there is no image.
 public final class TintedTexture {
     static final int SWATCH_SIZE = 8;
 

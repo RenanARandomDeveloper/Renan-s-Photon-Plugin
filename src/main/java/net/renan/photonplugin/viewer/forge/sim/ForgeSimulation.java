@@ -21,14 +21,19 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 
+// Plays a Forge effect. Its objects run in whole ticks and live in the active list; the ones created during a tick wait
+// in pending and join the list when the tick ends.
 public final class ForgeSimulation implements PreviewSimulation {
     private static final int MAX_SUB_DEPTH = 4;
     private static final int MAX_SUB_RUNTIMES = 400;
     private static final int MAX_STEPS_PER_CALL = 200_000;
 
+    // The only thing particles collide with: a flat floor 11 blocks wide with its top at y = 0, standing in for the
+    // world.
     private static final FCollision.Box FLOOR = new FCollision.Box(-5.5, -1, -5.5, 5.5, 0, 5.5);
     private final ForgeScene scene;
     private final FCollision collision = new FCollision(FLOOR);
+    // The effect plays one block above the floor.
     private final Vec3 rootPosition = new Vec3(0, 1, 0);
     private final List<FObject> active = new ArrayList<>();
     private final List<FObject> pending = new ArrayList<>();

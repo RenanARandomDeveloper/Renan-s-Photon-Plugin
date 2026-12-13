@@ -13,7 +13,10 @@ import java.awt.geom.NoninvertibleTransformException;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 // GPU rasterizer: it does not draw, it describes the frame to the page's WebGL2 shaders. Order, projected triangles,
 // texture placement and tint tables come untouched from Java2DFxRenderer; the page only evaluates per pixel what
@@ -60,12 +63,32 @@ public final class GpuRasterizer implements Rasterizer {
     private int batchBlend;
     private int batchStart;
     private int batchCount;
+    private boolean inPortalMask;
+    private Graphics2D discard;
 
     public GpuRasterizer(PageChannel channel) {
         this.channel = channel;
         this.owner = channel.adopt();
         this.textures = channel.textures();
         this.seq = channel.lastSeq();
+    }
+
+    private static int dominant(int[] pixels) {
+        int stride = Math.max(1, pixels.length / BACKGROUND_SAMPLES);
+        int candidate = 0;
+        int votes = 0;
+        for (int i = 0; i < pixels.length; i += stride) {
+            int value = pixels[i];
+            if (votes == 0) {
+                candidate = value;
+                votes = 1;
+            } else if (value == candidate) {
+                votes++;
+            } else {
+                votes--;
+            }
+        }
+        return candidate;
     }
 
     @Override
@@ -92,6 +115,7 @@ public final class GpuRasterizer implements Rasterizer {
         usedTextures.clear();
         tintWords.clear();
         batchCount = 0;
+        inPortalMask = false;
         backdrop.reset();
         overlay.reset();
         return backdrop.graphics(width, height);
@@ -114,7 +138,50 @@ public final class GpuRasterizer implements Rasterizer {
 
     @Override
     public Graphics2D overlay() {
+        if (inPortalMask) {
+            // what a portal mask draws through Java2D has no coverage to give: it goes nowhere
+            if (discard == null) {
+                discard = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics();
+            }
+            return discard;
+        }
         return overlay.graphics(width, height);
+    }
+
+    // Stencil portals travel as ops between the batches: the page draws the mask batches into a coverage target, opens
+    // the portal where it is above the cutoff, and draws the content batches only where it is (inside) or is not
+    // (outside) open. A page that cannot do it leaves the masks undrawn and the contents unrestricted.
+    @Override
+    public boolean drawsPortals() {
+        return true;
+    }
+
+    @Override
+    public void beginPortalMask(int id, float cutoff) {
+        portalOp("mask", id, Float.isFinite(cutoff) ? cutoff : 0.5f);
+        inPortalMask = true;
+    }
+
+    @Override
+    public void endPortalMask() {
+        inPortalMask = false;
+        portalOp("end", 0, 0f);
+    }
+
+    @Override
+    public void beginPortalContent(int id, boolean inside) {
+        portalOp(inside ? "in" : "out", id, 0f);
+    }
+
+    @Override
+    public void endPortalContent() {
+        portalOp("end", 0, 0f);
+    }
+
+    private void portalOp(String action, int id, float cutoff) {
+        closeBatch();
+        ops.append(ops.isEmpty() ? "" : ",").append("{\"k\":\"p\",\"a\":\"").append(action).append("\",\"id\":")
+                .append(id).append(",\"c\":").append(cutoff).append('}');
     }
 
     @Override
@@ -299,24 +366,6 @@ public final class GpuRasterizer implements Rasterizer {
         int word = tintWords.size() | firstKept << 16;
         tintWords.put(tint, word);
         return word;
-    }
-
-    private static int dominant(int[] pixels) {
-        int stride = Math.max(1, pixels.length / BACKGROUND_SAMPLES);
-        int candidate = 0;
-        int votes = 0;
-        for (int i = 0; i < pixels.length; i += stride) {
-            int value = pixels[i];
-            if (votes == 0) {
-                candidate = value;
-                votes = 1;
-            } else if (value == candidate) {
-                votes++;
-            } else {
-                votes--;
-            }
-        }
-        return candidate;
     }
 
     private int[] blank(int[] row, int value) {

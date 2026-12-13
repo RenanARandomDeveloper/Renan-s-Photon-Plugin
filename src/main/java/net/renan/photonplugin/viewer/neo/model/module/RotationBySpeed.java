@@ -6,7 +6,7 @@ import net.renan.photonplugin.viewer.neo.model.number.Range;
 import net.renan.photonplugin.viewer.neo.sim.MemRandom;
 
 public record RotationBySpeed(boolean enable, NumberFunction yaw, NumberFunction pitch, NumberFunction roll,
-                              Range speedRange) {
+                              Range speedRange, RotationOverLifetime.Mode mode) {
     public Vec3 getRotationDegrees(float speedBlocksPerSecond, MemRandom mem) {
         float t = speedRange.fractionOf(speedBlocksPerSecond);
         return new Vec3(

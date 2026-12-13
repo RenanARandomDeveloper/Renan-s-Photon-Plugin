@@ -16,6 +16,8 @@ public final class FTransform {
     public FObject owner;
     private FTransform parent;
     private Quat localRotation = Quat.identity();
+    // The matrices are rebuilt on demand: a change marks this transform and its children dirty, and the next read
+    // recalculates them. The world setters convert to local through the parent.
     private Mat4 world;
     private Mat4 inverse;
 

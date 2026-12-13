@@ -1,5 +1,6 @@
 package net.renan.photonplugin.viewer.common.math;
 
+// A 4x4 matrix stored column-major, as in glTF and OpenGL: m[column * 4 + row], with the translation in m[12] to m[14].
 public final class Mat4 {
     public final float[] m = new float[16];
 

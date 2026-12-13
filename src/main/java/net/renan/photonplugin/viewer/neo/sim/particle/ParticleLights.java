@@ -9,6 +9,9 @@ import net.renan.photonplugin.viewer.neo.sim.SceneNode;
 
 import java.util.List;
 
+// Turns an emitter's particles into lights for the scene lighting. Only a share of them (the ratio) gets a light, and
+// at most maxLights per emitter; which ones is remembered per particle, so the same particles keep their light.
+// Intensity, range and color are sampled over the particle's life.
 final class ParticleLights {
     private final ParticleEmitterSim emitter;
     private final Object lightPickKey = new Object();
@@ -73,6 +76,8 @@ final class ParticleLights {
         }
     }
 
+    // A spot points where the particle moves (align to velocity) or along its direction in the chosen space; it points
+    // down when there is nothing to go by.
     private Vec3 lightSpotAxis(ParticleState p, LightEmission.Spot spot) {
         if (spot.alignToVelocity() && p.velocity.lengthSquared() > 1e-8f) {
             return new Vec3(p.velocity).normalize();

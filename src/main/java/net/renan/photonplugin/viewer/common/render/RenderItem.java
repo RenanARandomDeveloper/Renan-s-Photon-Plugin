@@ -24,10 +24,13 @@ public interface RenderItem {
         return null;
     }
 
+    // Overlay items (the gizmos of colliders, lights, fog volumes and force fields) are not part of the effect: they
+    // are drawn last, over the haze, farthest first.
     default boolean overlay() {
         return false;
     }
 
+    // An item that draws itself but through the renderer's own rasterizer: it gets no overlay graphics to draw on.
     default boolean drawsThroughRenderer() {
         return false;
     }
@@ -36,6 +39,7 @@ public interface RenderItem {
         throw new UnsupportedOperationException(getClass().getName() + " must implement draw()");
     }
 
+    // Reports the item's points, so the ground can be sized to the effect.
     default void measure(GroundExtent extent) {
     }
 

@@ -57,6 +57,7 @@ public final class ForgeNbt {
         return t instanceof StringTag(String value) ? value : fallback;
     }
 
+    // Enums are saved by name (ignoring case) or by ordinal; anything else gives the fallback.
     static <E extends Enum<E>> E enumValue(CompoundTag c, String key, Class<E> type, E fallback) {
         NbtTag t = c.get(key);
         if (t instanceof StringTag(String value)) {
@@ -120,6 +121,8 @@ public final class ForgeNbt {
         return new float[]{dx, dy, dz};
     }
 
+    // Ids are only compared with each other, so they are turned into a string key (four ints, two longs or a string)
+    // and not into real UUIDs.
     public static String uuidKey(NbtTag tag) {
         if (tag instanceof IntArrayTag(int[] v) && v.length == 4) {
             return v[0] + "," + v[1] + "," + v[2] + "," + v[3];

@@ -3,6 +3,7 @@ package net.renan.photonplugin.viewer.neo.sim;
 import net.renan.photonplugin.viewer.common.math.Quat;
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.neo.model.object.FxObject;
+import net.renan.photonplugin.viewer.neo.model.object.FxObjectData;
 import net.renan.photonplugin.viewer.neo.model.scene.FxScene;
 import net.renan.photonplugin.viewer.neo.model.scene.Transform;
 import net.renan.photonplugin.viewer.neo.sim.collision.ContactMemory;
@@ -36,7 +37,11 @@ final class SceneObjects {
     final List<ColliderSim> colliders = new ArrayList<>();
     final Map<String, ContactMemory> groupMemories = new HashMap<>();
     final Map<SceneNode, InstanceSim> instanceByNode = new HashMap<>();
+    final Map<SceneNode, FxObjectData.SortingGroup> sortingGroups = new HashMap<>();
+    final Map<SceneNode, FxObjectData.CameraAnchor> cameraAnchors = new LinkedHashMap<>();
 
+    // Objects without an id get a name made from their position. A parent that does not exist, or that would close a
+    // loop, is replaced by the root.
     SceneObjects(FxScene scene, Vec3 rootWorldPosition, Quat rootRotation) {
         root = new SceneNode(SceneNode.ROOT_ID, new Transform(rootWorldPosition.copy(), rootRotation.copy(), new Vec3(1, 1, 1)));
         nodes.put(SceneNode.ROOT_ID, root);
@@ -68,6 +73,7 @@ final class SceneObjects {
         return false;
     }
 
+    // Idle: disabled, or the timeline is done and nothing keeps the node active.
     private static boolean idle(SceneNode node, boolean timelineDone) {
         return !node.isEnabledInHierarchy() || timelineDone && !node.isActive();
     }
@@ -233,6 +239,8 @@ final class SceneObjects {
         return false;
     }
 
+    // True when nothing is left to play: no instance timeline is running and every simulation is finished for good or
+    // idle. A scene with no simulations at all is never settled.
     boolean allSettled(boolean timelineDone) {
         for (InstanceSim instance : instances) {
             if (instance.isTimelinePlaying()) {

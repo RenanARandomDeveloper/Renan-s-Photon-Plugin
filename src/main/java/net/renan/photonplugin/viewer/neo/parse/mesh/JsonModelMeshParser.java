@@ -78,6 +78,8 @@ public final class JsonModelMeshParser {
                 (float) MinimalJsonParser.asDouble(list.get(2), dz)};
     }
 
+    // A "#name" reference is followed through the textures map, up to four hops; one that cannot be resolved gives
+    // null.
     private static String resolveTexture(String ref, Map<String, Object> textures) {
         String current = ref;
         for (int hop = 0; hop < 4 && current.startsWith("#"); hop++) {
@@ -93,6 +95,7 @@ public final class JsonModelMeshParser {
         return toResourceLocation(current);
     }
 
+    // Texture ids in block models are relative to textures/ and have no extension.
     private static String toResourceLocation(String value) {
         String namespace = "minecraft";
         String path = value;
@@ -104,6 +107,7 @@ public final class JsonModelMeshParser {
         return namespace + ":textures/" + path + ".png";
     }
 
+    // A face without uv gets one from the element's box, as the game does. Model coordinates go from 0 to 16, uv too.
     private static float[] readUv(Object uvObj, String faceName, float[] from, float[] to) {
         List<Object> list = MinimalJsonParser.asList(uvObj);
         if (list.size() >= 4) {
@@ -124,6 +128,7 @@ public final class JsonModelMeshParser {
         return new float[]{d[0] / 16f, d[1] / 16f, d[2] / 16f, d[3] / 16f};
     }
 
+    // The shade comes from the face's cullface direction, and is 1 for a face without one.
     private static float shadeFor(String cullface) {
         return switch (cullface) {
             case "down", "up" -> 0.9f;
@@ -133,6 +138,7 @@ public final class JsonModelMeshParser {
         };
     }
 
+    // Block model units (0 to 16) become -0.5 to 0.5 around the center of the block.
     private static Vec3 toLocal(float x, float y, float z) {
         return new Vec3((x - 8f) / 16f, (y - 8f) / 16f, (z - 8f) / 16f);
     }

@@ -19,6 +19,9 @@ public final class PreviewCamera {
     private int viewHeight = 640;
     private volatile Basis basis;
     private volatile int revision;
+    // The camera's own movement in blocks per second, measured by the preview from one frame to the next (Camera
+    // Velocity Scale of stretched billboards reads it)
+    private volatile Vec3 velocity = new Vec3(0, 0, 0);
 
     public PreviewCamera() {
     }
@@ -36,6 +39,15 @@ public final class PreviewCamera {
         viewHeight = other.viewHeight;
         basis = other.basis;
         revision = other.revision;
+        velocity = other.velocity;
+    }
+
+    public Vec3 velocity() {
+        return velocity;
+    }
+
+    public void setVelocity(Vec3 velocity) {
+        this.velocity = velocity == null ? new Vec3(0, 0, 0) : velocity.copy();
     }
 
     public synchronized PreviewCamera snapshot() {

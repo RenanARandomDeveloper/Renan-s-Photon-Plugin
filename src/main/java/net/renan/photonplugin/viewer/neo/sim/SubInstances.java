@@ -6,32 +6,36 @@ import net.renan.photonplugin.viewer.neo.model.mesh.ObjMesh;
 import net.renan.photonplugin.viewer.neo.model.scene.FxScene;
 import net.renan.photonplugin.viewer.neo.model.scene.ModelSource;
 import net.renan.photonplugin.viewer.neo.model.setting.SubEmitterDef;
-import net.renan.photonplugin.viewer.neo.sim.particle.ParticleEmitterSim;
-import net.renan.photonplugin.viewer.neo.sim.particle.SubEmitterSpawnRequest;
+import net.renan.photonplugin.viewer.neo.sim.particle.*;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Function;
 
-// Effects that a scene's sub-emitters create as child instances. Creation is limited by nesting depth and by a total
-// shared across the whole tree; children advance with their parent and are forgotten when they finish.
+// Effects that a scene's sub-emitters create as child instances: another effect, or a copy of a template subtree of
+// this effect (hierarchy sub-emitters). Creation is limited by nesting depth and by a total shared across the whole
+// tree; children advance with their parent and are forgotten when they finish.
 final class SubInstances {
-    private static final int MAX_SUB_EMITTER_DEPTH = 4;
+    private static final int MAX_SUB_EMITTER_DEPTH = 16;
     private static final int MAX_TOTAL_SUB_INSTANCES = 400;
 
     private final List<FxSceneSimulation> children = new ArrayList<>();
+    // Birth sub-emitters with Follow Parent: the child and the particle it stays attached to
+    private final List<Follow> follows = new ArrayList<>();
     private final int depth;
-    private final int[] globalSubInstanceCount;
+    private final SubInstanceBudget budget;
     private final Function<ModelSource, ObjMesh> meshResolver;
     private final Function<String, FxScene> subEffectResolver;
+    private final FxScene hostScene;
 
-    SubInstances(int depth, int[] globalSubInstanceCount, Function<ModelSource, ObjMesh> meshResolver,
-                 Function<String, FxScene> subEffectResolver) {
+    SubInstances(int depth, SubInstanceBudget budget, Function<ModelSource, ObjMesh> meshResolver,
+                 Function<String, FxScene> subEffectResolver, FxScene hostScene) {
         this.depth = depth;
-        this.globalSubInstanceCount = globalSubInstanceCount;
+        this.budget = budget;
         this.meshResolver = meshResolver;
         this.subEffectResolver = subEffectResolver;
+        this.hostScene = hostScene;
     }
 
     boolean isEmpty() {
@@ -40,18 +44,49 @@ final class SubInstances {
 
     void clear() {
         children.clear();
+        follows.clear();
         if (depth == 0) {
-            globalSubInstanceCount[0] = 0;
+            budget.reset();
         }
     }
 
     void tick(float dt) {
+        updateFollows();
         for (FxSceneSimulation child : children) {
             child.tickStep(dt);
         }
         int liveBefore = children.size();
+        // A child that finished gives its place back to the shared budget.
         children.removeIf(FxSceneSimulation::isEverythingFinished);
-        globalSubInstanceCount[0] -= liveBefore - children.size();
+        budget.count -= liveBefore - children.size();
+        follows.removeIf(follow -> !children.contains(follow.child));
+    }
+
+    // A followed child tracks its particle; when the particle is gone the child winds down where it is
+    private void updateFollows() {
+        for (int i = follows.size() - 1; i >= 0; i--) {
+            Follow follow = follows.get(i);
+            ParticleState parent = follow.parent;
+            if (parent.removed) {
+                follow.child.windDown();
+                follows.remove(i);
+                continue;
+            }
+            Quat rotation = null;
+            if (follow.def.alignToVelocity() && Float.isFinite(parent.velocity.lengthSquared())
+                    && parent.velocity.lengthSquared() > 1e-10f) {
+                rotation = Quat.rotationTo(new Vec3(0, 1, 0), new Vec3(parent.velocity).normalize());
+            }
+            follow.child.moveRoot(parent.position, rotation);
+            if (follow.def.particleInherit()) {
+                SubEmitterInheritance inherit = SubEmitterInheritance.from(follow.def, parent.currentColor,
+                        parent.currentSize, parent.currentRotationRad,
+                        parent.lifetime > 0 ? Math.max(0f, parent.lifetime - parent.age) : -1f);
+                for (ParticleEmitterSim childEmitter : follow.child.particleEmitters()) {
+                    childEmitter.setSubEmitterInheritance(inherit);
+                }
+            }
+        }
     }
 
     void spawnFrom(List<ParticleEmitterSim> emitters, Random random) {
@@ -63,23 +98,52 @@ final class SubInstances {
     }
 
     private void trySpawnSubInstance(SubEmitterSpawnRequest request, Random random) {
-        if (depth >= MAX_SUB_EMITTER_DEPTH || globalSubInstanceCount[0] >= MAX_TOTAL_SUB_INSTANCES) {
+        if (depth >= MAX_SUB_EMITTER_DEPTH || budget.count >= MAX_TOTAL_SUB_INSTANCES) {
             return;
         }
-        FxScene childScene = subEffectResolver.apply(request.fxId());
+        SubEmitterDef def = request.def();
+        FxScene childScene;
+        FxScene playScene;
+        // childHost is the effect whose templates the new instance can copy from.
+        FxScene childHost;
+        if (def.isHierarchy()) {
+            // a copy of a template of the effect this sub-emitter belongs to; it plays as it is
+            childScene = HierarchyTemplates.subtree(hostScene, def.hierarchyTargetId());
+            playScene = childScene;
+            childHost = hostScene;
+        } else {
+            childScene = subEffectResolver.apply(request.fxId());
+            playScene = childScene == null ? null : HierarchyTemplates.hide(childScene);
+            childHost = childScene;
+        }
         if (childScene == null) {
             return;
         }
-        globalSubInstanceCount[0]++;
-        FxSceneSimulation child = new FxSceneSimulation(childScene, random.nextLong(), meshResolver, subEffectResolver,
-                false, request.worldPosition(), request.rootRotation(), depth + 1, globalSubInstanceCount);
-        SubEmitterDef def = request.def();
+        budget.count++;
+        FxSceneSimulation child = new FxSceneSimulation(playScene, random.nextLong(), meshResolver, subEffectResolver,
+                false, request.worldPosition(), request.rootRotation(), depth + 1, budget, childHost);
+        SubEmitterInheritance inherit = def.particleInherit()
+                ? SubEmitterInheritance.from(def, request.fatherColor(), request.fatherSize(),
+                request.fatherRotationRad(), request.fatherRemaining()) : null;
         for (ParticleEmitterSim childEmitter : child.particleEmitters()) {
+            if (def.inheritDuration() && request.fatherLifetime() > 0f) {
+                childEmitter.setOverride("duration", Math.max(1, Math.round(request.fatherLifetime())));
+            }
+            if (def.isHierarchy() && def.shareMaxParticles()) {
+                // the copies of one template emitter share its Max Particles
+                SharedParticlePool pool = budget.pools.computeIfAbsent(
+                        System.identityHashCode(hostScene) + ":" + childEmitter.node().id,
+                        key -> new SharedParticlePool(childEmitter.config().maxParticles));
+                pool.join(childEmitter);
+                childEmitter.setSharedPool(pool);
+            }
+            if (def.particleInherit()) {
+                childEmitter.setSubEmitterInheritance(inherit);
+                continue;
+            }
+            // Emitter mode: the sub-emitter itself takes what it inherits
             if (def.inheritLifetime()) {
                 childEmitter.setEmitterAge(request.fatherAge());
-            }
-            if (def.inheritDuration()) {
-                childEmitter.setOverride("duration", Math.round(request.fatherLifetime()));
             }
             if (def.inheritColor()) {
                 childEmitter.setColorTint(request.fatherColor());
@@ -98,6 +162,9 @@ final class SubInstances {
         }
         child.refreshRoot();
         children.add(child);
+        if (request.follow() != null && !request.follow().removed) {
+            follows.add(new Follow(child, request.follow(), def));
+        }
     }
 
     <T> List<T> withDescendants(List<T> own, Function<FxSceneSimulation, List<T>> of) {
@@ -105,5 +172,8 @@ final class SubInstances {
             own.addAll(of.apply(child));
         }
         return own;
+    }
+
+    private record Follow(FxSceneSimulation child, ParticleState parent, SubEmitterDef def) {
     }
 }

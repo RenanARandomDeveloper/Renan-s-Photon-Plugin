@@ -4,6 +4,7 @@ import net.renan.photonplugin.viewer.common.math.Vec3;
 
 public final class FUtil {
     public static final float TWO_PI = (float) (Math.PI * 2);
+    // Packed light with sky and block light both at 15 (sky << 20 | block << 4).
     public static final int FULL_BRIGHT = 15728880;
 
     private FUtil() {
@@ -91,6 +92,7 @@ public final class FUtil {
         return Math.max(0, Math.min(15, (packed >> 4) & 0xf));
     }
 
+    // A random number taken the first time it is asked for, then kept.
     public static java.util.function.Supplier<Float> once(java.util.Random random) {
         return new java.util.function.Supplier<>() {
             private Float value;

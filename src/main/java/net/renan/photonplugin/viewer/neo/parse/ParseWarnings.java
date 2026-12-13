@@ -7,7 +7,7 @@ import java.util.function.Supplier;
 
 // Warnings raised by the static parsers (which have no diagnostics to call), gathered while a scene is being parsed
 // and handed to a sink when it finishes. Outside a collecting scope they are dropped.
-final class ParseWarnings {
+public final class ParseWarnings {
     private static final ThreadLocal<Set<String>> CURRENT = new ThreadLocal<>();
 
     private ParseWarnings() {
@@ -29,7 +29,7 @@ final class ParseWarnings {
         }
     }
 
-    static void warn(String message) {
+    public static void warn(String message) {
         Set<String> found = CURRENT.get();
         if (found != null) {
             found.add(message);

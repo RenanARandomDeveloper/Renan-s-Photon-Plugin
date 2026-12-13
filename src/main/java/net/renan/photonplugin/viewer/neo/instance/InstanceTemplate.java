@@ -4,6 +4,8 @@ import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 
 import java.util.*;
 
+// The objects of a placed effect, already baked, with their hierarchy. InstanceIds.ROOT is the parent of the top
+// objects.
 public final class InstanceTemplate {
     private final ResourceId id;
     private final List<NbtTag.CompoundTag> objects;
@@ -29,10 +31,12 @@ public final class InstanceTemplate {
         Map<UUID, List<UUID>> listed = new HashMap<>();
         for (Map.Entry<UUID, NbtTag.CompoundTag> entry : byId.entrySet()) {
             UUID parent = InstanceTags.parent(entry.getValue());
+            // A parent that is not in the template means the object hangs under the root.
             parentOf.put(entry.getKey(), parent != null && byId.containsKey(parent) ? parent : InstanceIds.ROOT);
             listed.put(entry.getKey(), InstanceTags.children(entry.getValue()));
         }
 
+        // Breaks loops in a broken hierarchy: the object where a walk up comes back to itself is moved under the root.
         for (UUID start : byId.keySet()) {
             Set<UUID> seen = new HashSet<>();
             UUID at = start;
@@ -51,6 +55,7 @@ public final class InstanceTemplate {
                 List.copyOf(childOrder(children, listed.getOrDefault(parent, List.of())))));
     }
 
+    // Children keep the order saved in the parent's child list; the ones it does not list go last.
     static List<UUID> childOrder(List<UUID> children, List<UUID> saved) {
         List<UUID> sorted = new ArrayList<>(children);
         sorted.sort((a, b) -> Integer.compare(rank(saved, a), rank(saved, b)));
@@ -98,6 +103,8 @@ public final class InstanceTemplate {
         return childrenOf.getOrDefault(id, List.of());
     }
 
+    // Where each object of the template goes when it is placed by this instance (see InstanceIds.xor); the root goes to
+    // the instance itself.
     public Map<UUID, UUID> idMap(UUID instance) {
         Map<UUID, UUID> map = new HashMap<>(byId.size() * 2 + 1);
         map.put(InstanceIds.ROOT, instance);

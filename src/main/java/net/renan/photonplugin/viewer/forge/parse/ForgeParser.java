@@ -13,6 +13,8 @@ public final class ForgeParser {
     private ForgeParser() {
     }
 
+    // The Forge format keeps its objects under fx.mainFX / fx.subFXs; the oldest files have a bare "emitters" list and
+    // none of the NeoForge keys.
     public static boolean looksLikeForge(CompoundTag root) {
         if (root == null) {
             return false;
@@ -45,6 +47,7 @@ public final class ForgeParser {
                 scene.subs.put(entry.getKey(), data);
             }
         }
+        // Version 0 files keep a plain list of emitters at the root, in place of fx.mainFX.
         if (scene.version < 1 && root.get("emitters") instanceof ListTag emitters) {
             scene.main.objects.clear();
             readObjects(emitters, scene.main, scene);
@@ -76,6 +79,7 @@ public final class ForgeParser {
             case "empty", "emptyfxobject" -> Kind.EMPTY;
             default -> null;
         };
+        // A type this viewer does not know is skipped, and a note about it is added to the scene's notes.
         if (kind == null) {
             scene.notes.add("skipped an fx object of unknown type '" + type + "'");
             return null;
@@ -85,6 +89,7 @@ public final class ForgeParser {
         CompoundTag configTag;
         CompoundTag transformTag;
         int version = ForgeNbt.integer(tag, "_version", 0);
+        // Version 0 objects (other than empties) have no transform, and their config is the object tag itself.
         if (kind != Kind.EMPTY && version < 1) {
             configTag = tag;
             transformTag = CompoundTag.EMPTY;
@@ -115,6 +120,7 @@ public final class ForgeParser {
 
     private static void readTransform(CompoundTag tag, Transform out) {
         out.id = orEmpty(ForgeNbt.uuidKey(tag.get("id")));
+        // Older files call the key "parentId" instead.
         out.parentId = ForgeNbt.uuidKey(tag.get("_parentId"));
         if (out.parentId == null) {
             out.parentId = ForgeNbt.uuidKey(tag.get("parentId"));
@@ -130,6 +136,7 @@ public final class ForgeParser {
         return s == null ? "" : s;
     }
 
+    // The components are saved as a compound or as a list of four numbers; a zero quaternion means no rotation.
     private static Quat quat(NbtTag tag) {
         float x = 0, y = 0, z = 0, w = 1;
         if (tag instanceof CompoundTag c) {

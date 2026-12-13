@@ -2,6 +2,8 @@ package net.renan.photonplugin.viewer.neo.sim;
 
 import net.renan.photonplugin.viewer.neo.model.timeline.Timeline;
 
+// Plays the timeline an fx instance brings from its source effect. It only runs while the effect that contains the
+// instance lets the instance node run, and at that node's time scale.
 final class InstanceSim {
     private final SceneNode node;
     private final TimelineSim timeline;

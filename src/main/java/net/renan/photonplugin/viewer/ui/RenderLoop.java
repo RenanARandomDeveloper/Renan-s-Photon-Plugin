@@ -1,9 +1,13 @@
 package net.renan.photonplugin.viewer.ui;
 
+import net.mcreator.ui.init.L10N;
 import net.renan.photonplugin.io.PhotonLog;
+import net.renan.photonplugin.viewer.common.PreviewMode;
 import net.renan.photonplugin.viewer.common.render.*;
 import net.renan.photonplugin.viewer.common.render.asset.AssetResolver;
 import net.renan.photonplugin.viewer.common.render.texture.TextureCache;
+import net.renan.photonplugin.viewer.common.sim.PreviewMotion;
+import net.renan.photonplugin.viewer.common.sim.PreviewMotionAdvice;
 import net.renan.photonplugin.viewer.common.sim.PreviewSimulation;
 import net.renan.photonplugin.viewer.forge.render.ForgeTextures;
 import net.renan.photonplugin.viewer.forge.sim.ForgeSimulation;
@@ -38,6 +42,8 @@ public final class RenderLoop {
     private final PreviewDiagnostics diagnostics;
     private final Listener listener;
     private final int threadPriority;
+    // null until the user picks a path; then it applies to every effect that has a trail or a beam
+    private volatile PreviewMotion chosenMotion;
     private volatile int surfaceWidth;
     private volatile int surfaceHeight;
     private volatile Supplier<Rasterizer> rasterizers = SoftRasterizer::new;
@@ -93,6 +99,19 @@ public final class RenderLoop {
         });
     }
 
+    // The path the user picked for effects that need movement to show (trails, beams); it stays for the next effects.
+    // Restarts the effect on the new path and plays it.
+    void setPreviewMotion(PreviewMotion motion) {
+        PreviewMotion picked = motion == null ? PreviewMotion.NONE : motion;
+        chosenMotion = picked;
+        send(w -> {
+            w.simulation.setPreviewMotion(picked);
+            w.simulation.restart();
+            w.paused = false;
+            w.lastFrameNanos = 0;
+        });
+    }
+
     void windDown() {
         send(w -> w.simulation.windDown());
     }
@@ -126,6 +145,10 @@ public final class RenderLoop {
         void frameReady();
 
         void failed(int generation, Throwable cause);
+
+        // Called from the render thread after a load: what the effect needs and the path now playing
+        default void motionAdvice(int generation, PreviewMotionAdvice advice, PreviewMotion motion) {
+        }
     }
 
     // cpuTimeMicros is the simulation tick time; renderTimeMicros, that of describing/drawing the frame (on the GPU,
@@ -153,7 +176,7 @@ public final class RenderLoop {
                 }
                 return image;
             }
-            throw new IllegalStateException("no free frame buffer");
+            throw new IllegalStateException(L10N.t("plugin.photon.resourcemenu.fx.viewer.error.no_frame_buffer"));
         }
 
         // Returns true only on the first publication after the last take, so the event thread is woken once per
@@ -236,14 +259,15 @@ public final class RenderLoop {
         private void load(LoadedScene scene, long seed, List<File> assetsRoots, FxPackArchive pack,
                           InstanceSources sources, int generation) {
             this.generation = generation;
-            AssetResolver resolver = new AssetResolver(assetsRoots, pack, diagnostics);
+            PreviewMode mode = scene instanceof LoadedScene.Forge ? PreviewMode.FORGE : PreviewMode.NEOFORGE;
+            AssetResolver resolver = new AssetResolver(assetsRoots, pack, diagnostics, mode);
             TextureCache textures = new TextureCache(resolver, diagnostics);
             PreviewSimulation loaded = switch (scene) {
                 case LoadedScene.Neo neo -> {
                     MeshCache meshCache = new MeshCache(resolver, diagnostics);
                     textures.setLibraryResolver(new NeoLibraryResolver(resolver, diagnostics));
                     yield new NeoPreviewSimulation(
-                            new FxSceneSimulation(neo.scene(), seed, meshCache::get, sources.subEffectResolver()),
+                            new FxSceneSimulation(neo.scene(), seed, meshCache, sources.subEffectResolver()),
                             new NeoItemGatherer(meshCache));
                 }
                 case LoadedScene.Forge forge -> {
@@ -260,12 +284,31 @@ public final class RenderLoop {
             showsItself = rasterizer.showsItself();
             renderer = new Java2DFxRenderer(textures, diagnostics, rasterizer);
             simulation = loaded;
+            applyMotion(loaded);
             camera.frame(null);
             framed = false;
             ready = false;
             paused = false;
             lastFrameNanos = 0;
             smoothedFps = 0;
+        }
+
+        // Trails and beams draw nothing standing still, so an effect that needs movement gets the user's path, or a
+        // circle if none was picked. A path from the start-up properties is left as it is.
+        private void applyMotion(PreviewSimulation loaded) {
+            PreviewMotionAdvice advice = loaded.motionAdvice();
+            PreviewMotion motion = loaded.previewMotion();
+            PreviewMotion picked = chosenMotion;
+            if (advice.offersOptions() && picked != null) {
+                motion = picked;
+            } else if (advice.needsAction() && !motion.active()) {
+                motion = PreviewMotion.circle(2f, 3f);
+            }
+            if (motion != loaded.previewMotion()) {
+                loaded.setPreviewMotion(motion);
+                loaded.restart();
+            }
+            listener.motionAdvice(generation, advice, motion);
         }
 
         // Paused, with no pending command and with the same camera and size as the last frame, there is nothing new to

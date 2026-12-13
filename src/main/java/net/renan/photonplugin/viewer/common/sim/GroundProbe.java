@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+// Runs a copy of the effect ahead of time to find how far it reaches, so the ground can be sized for it. It ticks the
+// copy, samples its items every few ticks, and stops when the effect finishes, at the horizon, when nothing has grown
+// for a while, or when its time budget is spent. step() works in slices, so the work can be spread over frames.
 public final class GroundProbe {
     public static final int HORIZON_TICKS = 600;
     public static final int SAMPLE_EVERY_TICKS = 3;

@@ -26,6 +26,8 @@ public final class GltfMeshParser {
         return new GltfAnimatedReader(load(bytes), flipV).read();
     }
 
+    // A binary file (.glb, version 2) holds a JSON chunk and usually a BIN chunk; otherwise the bytes are the JSON of a
+    // .gltf.
     private static GltfDocument load(byte[] bytes) {
         ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         Map<String, Object> root;

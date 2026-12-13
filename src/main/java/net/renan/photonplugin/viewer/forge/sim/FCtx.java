@@ -10,6 +10,8 @@ import net.renan.photonplugin.viewer.forge.config.ForgeConfig;
 import java.util.ArrayList;
 import java.util.List;
 
+// What the objects need to describe one frame: the camera vectors, the part of the tick being drawn, and the list the
+// render items go into.
 public final class FCtx {
     public final List<RenderItem> items = new ArrayList<>();
     public final PreviewCamera camera;
@@ -33,6 +35,8 @@ public final class FCtx {
         this.cameraRotation = Quat.fromBasis(right.copy().negate(), up.copy(), forward.copy());
     }
 
+    // Only the opaque layer is opaque; the rest is translucent. Items are sorted by distance only when the material
+    // writes depth.
     public static RenderSettings settings(ForgeConfig.RendererCfg renderer, ForgeConfig.MaterialCfg material) {
         RenderSettings.Layer layer = renderer.layer == ForgeConfig.Layer.Opaque
                 ? RenderSettings.Layer.OPAQUE : RenderSettings.Layer.TRANSLUCENT;

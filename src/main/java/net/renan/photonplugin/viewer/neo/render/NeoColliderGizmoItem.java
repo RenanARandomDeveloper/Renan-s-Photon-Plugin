@@ -11,8 +11,11 @@ import net.renan.photonplugin.viewer.neo.model.object.ColliderConfig;
 
 import java.awt.*;
 import java.awt.geom.Line2D;
+import java.util.ArrayList;
+import java.util.List;
 
 public record NeoColliderGizmoItem(Mat4 localToWorld, ColliderConfig.Shape shape, Vec3 size, float radius,
+                                   float height, ColliderConfig.Axis direction,
                                    boolean trigger, float depthKey) implements RenderItem {
     private static final int RING_SEGMENTS = 24;
     private static final int SOLID = 0x57e389;
@@ -28,6 +31,15 @@ public record NeoColliderGizmoItem(Mat4 localToWorld, ColliderConfig.Shape shape
             case 1 -> new Vec3(center.x + c, center.y, center.z + s);
             default -> new Vec3(center.x + c, center.y + s, center.z);
         };
+    }
+
+    private static Vec3 around(Vec3 c, Vec3 p, Vec3 q, float r, double angle) {
+        return around(c, p, q, r, angle, 1);
+    }
+
+    private static Vec3 around(Vec3 c, Vec3 p, Vec3 q, float r, double angle, int qSign) {
+        float cos = r * (float) Math.cos(angle), sin = r * (float) Math.sin(angle) * qSign;
+        return new Vec3(c).add(new Vec3(p).mul(cos)).add(new Vec3(q).mul(sin));
     }
 
     @Override
@@ -48,7 +60,7 @@ public record NeoColliderGizmoItem(Mat4 localToWorld, ColliderConfig.Shape shape
     @Override
     public void measure(GroundExtent extent) {
         extent.include(localToWorld.transformPosition(new Vec3()));
-        if (shape == ColliderConfig.Shape.BOX) {
+        if (shape == ColliderConfig.Shape.BOX || shape == ColliderConfig.Shape.CAPSULE) {
             for (Vec3[] line : lines()) {
                 extent.include(line[0]);
             }
@@ -75,7 +87,60 @@ public record NeoColliderGizmoItem(Mat4 localToWorld, ColliderConfig.Shape shape
             case PLANE -> planeLines();
             case BOX -> boxLines();
             case SPHERE -> sphereLines();
+            case CAPSULE -> capsuleLines();
         };
+    }
+
+    // The capsule the collision uses: round around its axis under a non-uniform scale (radius from the larger of the
+    // other two axes), length from the axis' own scale, `height` counting both caps
+    private Vec3[][] capsuleLines() {
+        Vec3 center = localToWorld.transformPosition(new Vec3());
+        Vec3 x = localToWorld.transformDirection(new Vec3(1, 0, 0));
+        Vec3 y = localToWorld.transformDirection(new Vec3(0, 1, 0));
+        Vec3 z = localToWorld.transformDirection(new Vec3(0, 0, 1));
+        Vec3 axisVec = switch (direction) {
+            case X -> x;
+            case Y -> y;
+            case Z -> z;
+        };
+        float perpScale = switch (direction) {
+            case X -> Math.max(y.length(), z.length());
+            case Y -> Math.max(x.length(), z.length());
+            case Z -> Math.max(x.length(), y.length());
+        };
+        float r = radius * perpScale;
+        float half = Math.max(0f, height * 0.5f * axisVec.length() - r);
+        if (!(r > 0) || axisVec.length() < 1e-9f) {
+            return new Vec3[0][];
+        }
+        Vec3 a = new Vec3(axisVec).mul(1f / axisVec.length());
+        Vec3 helper = Math.abs(a.y) < 0.9f ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
+        Vec3 u = new Vec3(a).cross(helper);
+        u.mul(1f / u.length());
+        Vec3 v = new Vec3(a).cross(u);
+        List<Vec3[]> lines = new ArrayList<>();
+        for (int end = -1; end <= 1; end += 2) {
+            Vec3 tip = new Vec3(center).add(new Vec3(a).mul(half * end));
+            for (int i = 0; i < RING_SEGMENTS; i++) {
+                double t0 = Math.PI * 2 * i / RING_SEGMENTS, t1 = Math.PI * 2 * (i + 1) / RING_SEGMENTS;
+                lines.add(new Vec3[]{around(tip, u, v, r, t0), around(tip, u, v, r, t1)});
+            }
+            // the cap: a half circle in each of the two planes through the axis
+            for (Vec3 side : new Vec3[]{u, v}) {
+                for (int i = 0; i < RING_SEGMENTS / 2; i++) {
+                    double t0 = Math.PI * i / (RING_SEGMENTS / 2), t1 = Math.PI * (i + 1) / (RING_SEGMENTS / 2);
+                    lines.add(new Vec3[]{around(tip, side, a, r, t0, end), around(tip, side, a, r, t1, end)});
+                }
+            }
+        }
+        for (Vec3 side : new Vec3[]{u, v}) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                Vec3 off = new Vec3(side).mul(r * sign);
+                lines.add(new Vec3[]{new Vec3(center).add(new Vec3(a).mul(-half)).add(off),
+                        new Vec3(center).add(new Vec3(a).mul(half)).add(off)});
+            }
+        }
+        return lines.toArray(new Vec3[0][]);
     }
 
     private Vec3[][] planeLines() {

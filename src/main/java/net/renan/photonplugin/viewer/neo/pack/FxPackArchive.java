@@ -13,6 +13,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+// An fxpack is a zip with the effects at assets/<namespace>/fx/<path>.fx; an effect's id is namespace:path. The whole
+// pack is read into memory, up to the limits below, so a huge or broken pack fails fast.
 public final class FxPackArchive implements AssetSource {
     public static final String EXTENSION = ".fxpack";
     public static final String ASSETS_PREFIX = "assets/";

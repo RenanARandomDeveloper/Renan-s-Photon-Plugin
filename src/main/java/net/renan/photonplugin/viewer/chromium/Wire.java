@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
+// A growing little-endian byte buffer: the binary frames and tables sent to the page are built in it.
 final class Wire {
     private ByteBuffer buffer;
 

@@ -11,6 +11,8 @@ final class GltfStaticReader {
     private final GltfDocument doc;
     private final boolean flipV;
     private final List<ObjMesh.Triangle> triangles = new ArrayList<>();
+    // Photon gives every primitive a submesh index in the order the nodes are walked, even one that adds nothing
+    private int submesh;
 
     GltfStaticReader(GltfDocument doc, boolean flipV) {
         this.doc = doc;
@@ -28,6 +30,7 @@ final class GltfStaticReader {
     ObjMesh read() {
         List<Object> nodes = doc.list("nodes");
         List<Integer> roots = doc.sceneRoots();
+        // A file with no scene takes as roots the nodes that are nobody's child.
         if (roots.isEmpty()) {
             Set<Integer> children = new HashSet<>();
             for (Object nodeObj : nodes) {
@@ -45,9 +48,11 @@ final class GltfStaticReader {
         for (int nodeIndex : roots) {
             visitNode(nodes, nodeIndex, Mat4.identity(), 0);
         }
-        return new ObjMesh(triangles);
+        return new ObjMesh(triangles, submesh);
     }
 
+    // Walks the node tree from the roots, multiplying the transforms down to each mesh; the depth is limited so a
+    // looping tree cannot hang the viewer.
     private void visitNode(List<Object> nodes, int index, Mat4 parent, int depth) {
         if (depth > GltfDocument.MAX_NODE_DEPTH || index < 0 || index >= nodes.size()) {
             return;
@@ -74,7 +79,11 @@ final class GltfStaticReader {
         boolean mirrored = determinant < 0f;
         Map<String, Object> mesh = MinimalJsonParser.asMap(meshes.get(meshIndex));
         for (Object primitiveObj : MinimalJsonParser.asList(mesh.get("primitives"))) {
-            readPrimitive(MinimalJsonParser.asMap(primitiveObj), world, normalMatrix, mirrored);
+            try {
+                readPrimitive(MinimalJsonParser.asMap(primitiveObj), world, normalMatrix, mirrored);
+            } finally {
+                submesh++;
+            }
         }
     }
 
@@ -105,7 +114,7 @@ final class GltfStaticReader {
                 corner[1] = withNormal(corner[1], faceNormal);
                 corner[2] = withNormal(corner[2], faceNormal);
             }
-            triangles.add(new ObjMesh.Triangle(corner[0], corner[1], corner[2]));
+            triangles.add(new ObjMesh.Triangle(corner[0], corner[1], corner[2], null, 1f, submesh));
         }
     }
 

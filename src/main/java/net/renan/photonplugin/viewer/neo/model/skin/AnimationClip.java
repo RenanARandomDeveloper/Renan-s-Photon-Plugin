@@ -2,6 +2,9 @@ package net.renan.photonplugin.viewer.neo.model.skin;
 
 import java.util.List;
 
+// A glTF animation: channels that animate the translation, rotation or scale of single joints. Its duration is the last
+// key time of any channel. sample() writes the animated values over the TRS array it is given (the rest pose), so a
+// joint without a channel keeps its rest pose.
 public final class AnimationClip {
     private final String name;
     private final float duration;
@@ -19,6 +22,8 @@ public final class AnimationClip {
         this.duration = last;
     }
 
+    // The value is held before the first key and after the last. STEP, LINEAR (a slerp for rotations) and CUBICSPLINE
+    // follow the glTF definitions.
     private static void sampleChannel(Channel channel, float time, float[] out, int outOff) {
         float[] times = channel.times();
         int components = channel.path().components;
@@ -70,6 +75,7 @@ public final class AnimationClip {
         return low;
     }
 
+    // A CUBICSPLINE key stores three values (in tangent, value, out tangent), so the value of a key is the middle one.
     private static void copyValue(Channel channel, int key, float[] out, int outOff, int components) {
         int stride = channel.interpolation() == Interpolation.CUBICSPLINE ? components * 3 : components;
         int off = key * stride + (channel.interpolation() == Interpolation.CUBICSPLINE ? components : 0);
@@ -96,6 +102,8 @@ public final class AnimationClip {
         }
     }
 
+    // Takes the shorter arc (b is negated when the dot is negative), and blends linearly when the two are almost
+    // parallel.
     private static void slerp(float[] values, int a, int b, float t, float[] out, int outOff) {
         float ax = values[a];
         float ay = values[a + 1];

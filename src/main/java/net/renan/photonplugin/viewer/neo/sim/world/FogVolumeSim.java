@@ -11,12 +11,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 
+// Plays a fog volume: it lasts config.lifetime ticks (or loops), takes one random value at its first tick, and samples
+// its density, color and emission over its life. sample() gives the lighting what it needs, or null while nothing
+// shows.
 public final class FogVolumeSim {
     private final FogVolumeConfig authored;
     private final SceneNode node;
     private final Random random;
     private final Map<String, Object> overrides = new HashMap<>();
     private FogVolumeConfig config;
+    // A negative age means it has not started yet; its first tick starts it.
     private float age = -1;
     private float seed;
     private boolean removed;
@@ -92,6 +96,7 @@ public final class FogVolumeSim {
         float noise = 0f;
         if (config.noiseEnable) {
             noise = config.noiseStrength;
+            // The noise offset follows the wind as time passes (the age is in ticks, 20 per second).
             wind = new Vec3(config.noiseWind).mul(-time / 20f);
         }
         return SceneLighting.Fog.of(config.shape == FogVolumeConfig.Shape.SPHERE, center, node.worldToLocal(),

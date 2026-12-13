@@ -8,6 +8,7 @@ public final class ParseUtil {
     private ParseUtil() {
     }
 
+    // A list is saved either directly or inside a compound under "payload".
     public static NbtTag.ListTag resolveList(NbtTag tag) {
         if (tag instanceof NbtTag.ListTag list) {
             return list;

@@ -9,6 +9,9 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.function.Supplier;
 
+// Keeps the divider of a browser / preview split pane as a share of its width, so it follows the window when it is
+// resized. The share is kept in the PreviewSettings of the workspace and is the same in every menu. The preview can
+// also be maximized, which hides the other side.
 final class PreviewSplit {
     static final double DEFAULT_SHARE = 0.50;
     private static final double MIN_SHARE = 0.10;
@@ -98,6 +101,7 @@ final class PreviewSplit {
         }
     }
 
+    // Takes a share (the default one for null). A pane that has no width yet applies it on its first resize.
     void adopt(Double share) {
         double value = share == null ? DEFAULT_SHARE : share;
         userMoved = share != null;
@@ -137,6 +141,7 @@ final class PreviewSplit {
         split.repaint();
     }
 
+    // Until the user moves the divider, a proportional pane goes back to the default share when it is resized.
     private void onResized() {
         if (maximized || split.getWidth() <= 0) {
             return;

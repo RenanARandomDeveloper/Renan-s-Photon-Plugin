@@ -14,6 +14,8 @@ import java.io.IOException;
 import java.util.*;
 import java.util.function.Function;
 
+// Where the effects placed by instances, or used by sub-emitters, are read from: the fxpack being previewed first, then
+// the asset folders. Each file is read once, and each warning is reported once.
 public final class InstanceSources {
     private final AssetResolver resolver;
     private final AssetSource pack;
@@ -44,6 +46,7 @@ public final class InstanceSources {
         return all;
     }
 
+    // Walks up from the file looking for <assets>/<namespace>/fx/ and returns the assets folder.
     public static File assetsRootOf(File file) {
         if (file == null) {
             return null;
@@ -58,6 +61,7 @@ public final class InstanceSources {
         return null;
     }
 
+    // The id of a .fx file by its place under <namespace>/fx/ (namespace:sub/path, without the extension).
     public static ResourceId idOf(File file) {
         if (file == null || !file.getName().toLowerCase(Locale.ROOT).endsWith(".fx")) {
             return null;

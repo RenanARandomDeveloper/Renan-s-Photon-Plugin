@@ -37,6 +37,18 @@ public final class CollisionSceneBuilder {
         return false;
     }
 
+    private static boolean containsIndex(List<ColliderTarget> list, long index) {
+        if (list == null) {
+            return false;
+        }
+        for (ColliderTarget t : list) {
+            if (t.index == index) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public CollisionScene build(float dtReal) {
         ParticleEmitterConfig config = emitter.config();
         FxSceneSimulation collisionHost = emitter.collisionHost();
@@ -45,6 +57,8 @@ public final class CollisionSceneBuilder {
             simOriginValid = false;
             return null;
         }
+        // How fast the simulation space moves, from its origin in the last tick. A speed above the limit is ignored,
+        // and so is the first tick, which has no previous origin.
         Vec3 origin = emitter.simToWorld().transformPosition(new Vec3());
         simMotion[0] = simMotion[1] = simMotion[2] = 0;
         if (simOriginValid && dtReal > 1e-6f) {
@@ -60,11 +74,38 @@ public final class CollisionSceneBuilder {
         simOrigin.set(origin);
         simOriginValid = true;
         float timeScale = emitter.node().timeScale();
+        // Converts the motion to the emitter's own time, which runs faster or slower than the scene's when its time
+        // scale is not 1.
         targetMotionScale = timeScale > 1e-6f ? 1f / timeScale : 0;
         CollisionSetting setting = physics.collision();
         ColliderTarget[] colliders = setting.colliders() ? gatherColliders(setting.filters(), dtReal)
                 : CollisionScene.NO_COLLIDERS;
         return new CollisionScene(colliders);
+    }
+
+    // The active colliders whose object id is in `ids`, once each, in world space (the Triggers module's list)
+    public ColliderTarget[] gatherListed(List<String> ids, float dtReal) {
+        FxSceneSimulation collisionHost = emitter.collisionHost();
+        if (collisionHost == null || ids.isEmpty()) {
+            return CollisionScene.NO_COLLIDERS;
+        }
+        List<ColliderTarget> list = null;
+        for (String id : ids) {
+            for (ColliderSim collider : collisionHost.colliders()) {
+                if (!collider.isActive() || !collider.matchesId(id)) {
+                    continue;
+                }
+                ColliderTarget target = collider.target(collisionHost.stepClock(), dtReal);
+                if (target == null || containsIndex(list, target.index)) {
+                    continue;
+                }
+                if (list == null) {
+                    list = new ArrayList<>(ids.size());
+                }
+                list.add(target);
+            }
+        }
+        return list == null ? CollisionScene.NO_COLLIDERS : list.toArray(new ColliderTarget[0]);
     }
 
     private ColliderTarget[] gatherColliders(CollisionSetting.Filters filters, float dtReal) {
@@ -85,6 +126,8 @@ public final class CollisionSceneBuilder {
             if (list == null) {
                 list = new ArrayList<>();
             }
+            // The target is made relative to the motion of the simulation space, so particles in a moving space still
+            // hit it where it is.
             list.add(target.relativeTo(simMotion[0], simMotion[1], simMotion[2], targetMotionScale));
         }
         return list == null ? CollisionScene.NO_COLLIDERS : list.toArray(new ColliderTarget[0]);
