@@ -232,7 +232,7 @@ public final class NeoItemGatherer {
                 for (MaterialLayer layer : trail.config().materials) {
                     items.add(new RenderItem.RibbonSegmentItem(seg.a(), seg.b(), seg.widthA(), seg.widthB(),
                             seg.colorA(), seg.colorB(), light[0], light[1], layer.material(), layer.blendMode(), seg.uv(),
-                            trailSettings, seg.sideA(), seg.sideB(), depth));
+                            trailSettings, seg.sideA(), seg.sideB(), depth, seg.cut()));
                 }
             }
         }
@@ -253,11 +253,14 @@ public final class NeoItemGatherer {
                     float vA = newerOnTop ? araTrail.config().uvWidthFactor : 0f;
                     float vB = newerOnTop ? 0f : araTrail.config().uvWidthFactor;
                     UvRect uv = new UvRect(v0.u(), vA, v1.u(), vB);
+                    boolean whole = v0.plus() == 1f && v0.minus() == 1f && v1.plus() == 1f && v1.minus() == 1f;
+                    RenderItem.RibbonCut cut = whole ? null : new RenderItem.RibbonCut(v0.plus(), v0.minus(), v1.plus(),
+                            v1.minus(), !araTrail.config().squashTextureInTurns);
                     for (MaterialLayer layer : araTrail.config().materials) {
                         items.add(new RenderItem.RibbonSegmentItem(v0.position(), v1.position(),
                                 v0.thickness() * 2f, v1.thickness() * 2f, v0.color(), v1.color(), 15, 15, layer.material(),
                                 layer.blendMode(), uv, araSettings, v0.bitangent(),
-                                v1.bitangent(), depth));
+                                v1.bitangent(), depth, cut));
                     }
                 }
             }

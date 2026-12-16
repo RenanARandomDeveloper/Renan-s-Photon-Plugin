@@ -176,6 +176,8 @@ public final class ConfigOverrides {
         c.startDelay = intv(ov, "startDelay", c.startDelay);
         c.time = intv(ov, "time", c.time);
         c.minVertexDistance = flt(ov, "minVertexDistance", c.minVertexDistance);
+        c.maxLength = Math.max(0f, flt(ov, "maxLength", c.maxLength));
+        c.lengthFade = Math.clamp(flt(ov, "lengthFade", c.lengthFade), 0f, 1f);
         c.widthOverTrail = nf(ov, "widthOverTrail", c.widthOverTrail);
         c.colorOverTrail = nf(ov, "colorOverTrail", c.colorOverTrail);
         c.uvAnimation = uv(c.uvAnimation, ov);
@@ -200,6 +202,8 @@ public final class ConfigOverrides {
         c.time = flt(ov, "time", c.time);
         c.minDistance = flt(ov, "minDistance", c.minDistance);
         c.timeInterval = flt(ov, "timeInterval", c.timeInterval);
+        c.maxLength = Math.max(0f, flt(ov, "maxLength", c.maxLength));
+        c.lengthFade = Math.clamp(flt(ov, "lengthFade", c.lengthFade), 0f, 1f);
         AraTrailPhysics ph = c.physics;
         c.physics = new AraTrailPhysics(bool(ov, "physicsSetting.enable", ph.enable()),
                 flt(ov, "physicsSetting.warmup", ph.warmup()), ph.gravity(), ph.gravitySpace(), ph.gravityCustomSpaceId(),

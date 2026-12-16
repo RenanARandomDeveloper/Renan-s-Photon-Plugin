@@ -55,6 +55,9 @@ public final class BeamTrailParser {
         cfg.startDelay = c.getInt("startDelay", 0);
         cfg.time = c.getInt("time", 20);
         cfg.minVertexDistance = c.getFloat("minVertexDistance", 0.05f);
+        cfg.maxLength = Math.max(0f, c.getFloat("maxLength", 0f));
+        cfg.lengthFade = Math.clamp(c.getFloat("lengthFade", 0f), 0f, 1f);
+        cfg.squashTextureInTurns = c.getBoolean("squashTextureInTurns", false);
         cfg.smoothInterpolation = c.getBoolean("smoothInterpolation", false);
         cfg.lifetimeWindow = !"PerVertex".equals(c.getString("lifetimeMode", "Window"));
         cfg.uvMode = "Tile".equalsIgnoreCase(c.getString("uvMode", "Stretch"))
@@ -89,6 +92,9 @@ public final class BeamTrailParser {
                 ? AraTrailConfig.Sorting.NEWER_ON_TOP : AraTrailConfig.Sorting.OLDER_ON_TOP;
         cfg.smoothness = Math.max(1, c.getInt("smoothness", 1));
         cfg.smoothingDistance = c.getFloat("smoothingDistance", 0.05f);
+        cfg.squashTextureInTurns = c.getBoolean("squashTextureInTurns", false);
+        cfg.maxLength = Math.max(0f, c.getFloat("maxLength", 0f));
+        cfg.lengthFade = Math.clamp(c.getFloat("lengthFade", 0f), 0f, 1f);
 
         cfg.thickness = c.getFloat("thickness", 0.2f);
         cfg.thicknessOverLength = NumberFunctionParser.parse(c.get("thicknessOverLength"), 1);

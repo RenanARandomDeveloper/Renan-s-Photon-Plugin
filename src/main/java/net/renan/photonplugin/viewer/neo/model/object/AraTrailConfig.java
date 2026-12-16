@@ -17,6 +17,12 @@ public final class AraTrailConfig extends CopyableConfig<AraTrailConfig> impleme
     public Sorting sorting = Sorting.OLDER_ON_TOP;
     public int smoothness = 1;
     public float smoothingDistance = 0.05f;
+    // Off: the texture is cropped across the width on the inside of a tight turn so it stays centred on the path
+    public boolean squashTextureInTurns;
+    // Longest stretch of path that is drawn behind the head (0 = unlimited) and the share of it, measured back from
+    // the head, over which the alpha fades to 0
+    public float maxLength;
+    public float lengthFade;
     public float thickness = 0.2f;
     public NumberFunction thicknessOverLength = NumberFunction.constant(1f);
     public NumberFunction colorOverLength = NumberFunction.constant(-1);

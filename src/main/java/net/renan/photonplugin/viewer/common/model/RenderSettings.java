@@ -7,7 +7,7 @@ import java.util.List;
 // How an emitter's items are ordered. The last four fields are Photon's sorting: a sorting layer above the order
 // in layer, sort-by-distance (the emitter draws as one block placed by its own distance, nudged by the fudge) and the
 // Sorting Groups above it. groups, emitterPos and owner describe the object the items belong to and are filled in per
-// frame by the item gatherer; the defaults draw in arrival order exactly as before. portal is the stencil portal of
+// frame by the item gatherer; the defaults draw in arrival order. portal is the stencil portal of
 // Photon (null: the emitter takes no part in one).
 public record RenderSettings(Layer layer, int orderInLayer, VertexSorting vertexSorting, int sortingLayer,
                              boolean sortByDistance, float sortingFudge, List<SortGroup> groups, Vec3 emitterPos,

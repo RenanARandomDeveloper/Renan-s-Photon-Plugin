@@ -474,6 +474,15 @@ public final class FxSceneSimulation {
         return objects.allSettled(timelineDone);
     }
 
+    // Whether one of this effect's emitters loops, so it would never end on its own (Photon's loopsForever): a
+    // sub-effect like that is wound down with the emitter that started it.
+    boolean loopsForever() {
+        return objects.particleEmitters.stream().anyMatch(emitter -> emitter.config().looping)
+                || objects.beams.stream().anyMatch(beam -> beam.config().looping)
+                || objects.trails.stream().anyMatch(trail -> trail.config().looping)
+                || objects.araTrails.stream().anyMatch(trail -> trail.config().looping);
+    }
+
     public List<ParticleEmitterSim> particleEmitters() {
         return objects.particleEmitters;
     }

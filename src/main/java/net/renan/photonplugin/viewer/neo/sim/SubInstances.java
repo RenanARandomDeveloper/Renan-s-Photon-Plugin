@@ -23,6 +23,8 @@ final class SubInstances {
     private final List<FxSceneSimulation> children = new ArrayList<>();
     // Birth sub-emitters with Follow Parent: the child and the particle it stays attached to
     private final List<Follow> follows = new ArrayList<>();
+    // The children a particle emitter started, while it is still going: they end with it instead of outliving it
+    private final List<Spawned> spawned = new ArrayList<>();
     private final int depth;
     private final SubInstanceBudget budget;
     private final Function<ModelSource, ObjMesh> meshResolver;
@@ -45,6 +47,7 @@ final class SubInstances {
     void clear() {
         children.clear();
         follows.clear();
+        spawned.clear();
         if (depth == 0) {
             budget.reset();
         }
@@ -52,6 +55,7 @@ final class SubInstances {
 
     void tick(float dt) {
         updateFollows();
+        releaseFromEndedHosts();
         for (FxSceneSimulation child : children) {
             child.tickStep(dt);
         }
@@ -60,6 +64,21 @@ final class SubInstances {
         children.removeIf(FxSceneSimulation::isEverythingFinished);
         budget.count -= liveBefore - children.size();
         follows.removeIf(follow -> !children.contains(follow.child));
+        spawned.removeIf(entry -> !children.contains(entry.child));
+    }
+
+    // Photon 2.2.13: when the emitter that started a sub-effect ends, a sub-effect that loops (so would never finish) winds
+    // down with it; one that is not looping plays out.
+    private void releaseFromEndedHosts() {
+        spawned.removeIf(entry -> {
+            if (!entry.host.hasEnded()) {
+                return false;
+            }
+            if (entry.child.loopsForever()) {
+                entry.child.windDown();
+            }
+            return true;
+        });
     }
 
     // A followed child tracks its particle; when the particle is gone the child winds down where it is
@@ -92,12 +111,12 @@ final class SubInstances {
     void spawnFrom(List<ParticleEmitterSim> emitters, Random random) {
         for (ParticleEmitterSim pe : emitters) {
             for (SubEmitterSpawnRequest request : pe.drainSubEmitterSpawns()) {
-                trySpawnSubInstance(request, random);
+                trySpawnSubInstance(request, pe, random);
             }
         }
     }
 
-    private void trySpawnSubInstance(SubEmitterSpawnRequest request, Random random) {
+    private void trySpawnSubInstance(SubEmitterSpawnRequest request, ParticleEmitterSim host, Random random) {
         if (depth >= MAX_SUB_EMITTER_DEPTH || budget.count >= MAX_TOTAL_SUB_INSTANCES) {
             return;
         }
@@ -162,6 +181,12 @@ final class SubInstances {
         }
         child.refreshRoot();
         children.add(child);
+        if (!host.hasEnded()) {
+            spawned.add(new Spawned(child, host));
+        } else if (child.loopsForever()) {
+            // started by an emitter that is over already (a particle of it dying): it would never end on its own
+            child.windDown();
+        }
         if (request.follow() != null && !request.follow().removed) {
             follows.add(new Follow(child, request.follow(), def));
         }
@@ -175,5 +200,8 @@ final class SubInstances {
     }
 
     private record Follow(FxSceneSimulation child, ParticleState parent, SubEmitterDef def) {
+    }
+
+    private record Spawned(FxSceneSimulation child, ParticleEmitterSim host) {
     }
 }

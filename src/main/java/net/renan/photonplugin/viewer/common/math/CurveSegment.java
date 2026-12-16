@@ -80,7 +80,7 @@ public record CurveSegment(float p0x, float p0y, float c1x, float c1y, float c2x
         return u;
     }
 
-    // The Forge-era (Photon 1.x) segment evaluation, kept as it was for the Forge mode
+    // The Forge-era (Photon 1.x) segment evaluation, used by the Forge mode
     public float evaluateY(float t) {
         if (c1x == p0x) {
             return c1y > p0y ? p0y : p1y;

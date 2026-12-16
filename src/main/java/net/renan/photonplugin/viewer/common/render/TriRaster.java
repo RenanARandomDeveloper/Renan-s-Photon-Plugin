@@ -8,12 +8,12 @@ import java.awt.geom.NoninvertibleTransformException;
 import java.util.Arrays;
 
 // Software triangle rasterizer. Reproduces, bit for bit, what Java2D (JDK 21) produced for g2.clip(triangle);
-// g2.drawImage(texture, transform, null) on a TYPE_INT_RGB surface, so frames come out identical to those of the
-// original Graphics2D code, without Java2D's per-call cost:
+// g2.drawImage(texture, transform, null) on a TYPE_INT_RGB surface, so frames come out identical to those
+// drawn through Graphics2D, without Java2D's per-call cost:
 // - Clip: the triangle's pixel spans (ShapeSpanIterator, non-zero winding, adjusted path);
 // - tile: the DrawImage dispatch (simple copy, scaled copy or general transform);
 // - Job: the TransformHelper sampler (32.32 fixed point, nearest or bilinear) and the blend, either Java2D's
-//   SrcOver or the GL-style Plan the old BlendComposite computed.
+//   SrcOver or a GL-style Plan.
 //
 // Texels are tinted (TintCache.Tint) and premultiplied during sampling, like the IntArgbPre loads of Java2D on a tinted
 // copy of the texture, which thus never needs to be built.
@@ -161,8 +161,8 @@ final class TriRaster {
         return Math.abs(sx) >= (1 << 30) || Math.abs(sy) >= (1 << 30);
     }
 
-    // GL-style blend of a source over an opaque RGB destination, with the float arithmetic and rounding of the old
-    // BlendComposite. Factors that depend only on the source alpha are tabulated by alpha value.
+    // GL-style blend of a source over an opaque RGB destination, with float arithmetic and rounding.
+    // Factors that depend only on the source alpha are tabulated by alpha value.
     static final class Plan {
         private static final float[] UNIT = new float[256];
         private static final boolean ROUND_TRIP_EXACT;

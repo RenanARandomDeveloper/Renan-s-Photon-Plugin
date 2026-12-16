@@ -164,6 +164,12 @@ public final class ParticleEmitterSim {
         return emitterVelocity;
     }
 
+    // Photon's FXObject.hasEnded: the emitter was wound down, or its (non-looping) duration has run out. It may still
+    // have particles on screen; they play out.
+    public boolean hasEnded() {
+        return windingDown || (!config.looping && config.duration > 0 && emitterAge >= config.duration);
+    }
+
     public boolean isFinishedForGood() {
         boolean emissionOver = windingDown || (!config.looping && emitterAge > config.duration);
         return emissionOver && particles.isEmpty() && carriedTrails.isEmpty() && carriedAraTrails.isEmpty();
@@ -286,7 +292,8 @@ public final class ParticleEmitterSim {
         }
         if (!hasFirstUpdate) {
             hasFirstUpdate = true;
-            int prewarm = config.looping && config.autoPrewarm ? autoPrewarmTicks() : config.prewarm;
+            // a negative Prewarm is the same as none
+            int prewarm = config.looping && config.autoPrewarm ? autoPrewarmTicks() : Math.max(0, config.prewarm);
             if (!config.looping) {
                 prewarm = Math.min(prewarm, Math.max(config.duration - 1, 0));
             }

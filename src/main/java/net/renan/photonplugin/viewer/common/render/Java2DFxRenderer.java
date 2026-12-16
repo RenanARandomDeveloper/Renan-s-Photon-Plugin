@@ -328,10 +328,15 @@ public final class Java2DFxRenderer {
             nB = n;
         }
 
-        Vec3 a0 = new Vec3(r.a()).add(new Vec3(nA).mul(r.widthA() * 0.5f));
-        Vec3 a1 = new Vec3(r.a()).add(new Vec3(nA).mul(-r.widthA() * 0.5f));
-        Vec3 b0 = new Vec3(r.b()).add(new Vec3(nB).mul(r.widthB() * 0.5f));
-        Vec3 b1 = new Vec3(r.b()).add(new Vec3(nB).mul(-r.widthB() * 0.5f));
+        RenderItem.RibbonCut cut = r.cut();
+        float plusA = cut != null ? cut.plusA() : 1f;
+        float minusA = cut != null ? cut.minusA() : 1f;
+        float plusB = cut != null ? cut.plusB() : 1f;
+        float minusB = cut != null ? cut.minusB() : 1f;
+        Vec3 a0 = new Vec3(r.a()).add(new Vec3(nA).mul(r.widthA() * 0.5f * plusA));
+        Vec3 a1 = new Vec3(r.a()).add(new Vec3(nA).mul(-r.widthA() * 0.5f * minusA));
+        Vec3 b0 = new Vec3(r.b()).add(new Vec3(nB).mul(r.widthB() * 0.5f * plusB));
+        Vec3 b1 = new Vec3(r.b()).add(new Vec3(nB).mul(-r.widthB() * 0.5f * minusB));
 
         TintedTexture tinted = tintedTexture(r.material(), r.colorA(), r.blockLight(), r.skyLight(),
                 new Vec3(r.a()).add(r.b()).mul(0.5f));
@@ -341,8 +346,15 @@ public final class Java2DFxRenderer {
         if (Math.abs(uEnd - uStart) < 1e-6f) {
             uEnd = uStart + 1e-3f;
         }
-        drawWorldTriangle(tinted, a0, uStart, uv.v0(), a1, uStart, uv.v1(), b0, uEnd, uv.v0(), r.blendMode());
-        drawWorldTriangle(tinted, a1, uStart, uv.v1(), b1, uEnd, uv.v1(), b0, uEnd, uv.v0(), r.blendMode());
+        // a side that only reaches part of the way shows only that part of the texture across the ribbon
+        float vMid = (uv.v0() + uv.v1()) * 0.5f;
+        boolean crop = cut != null && cut.cropV();
+        float va0 = crop ? vMid + (uv.v0() - vMid) * plusA : uv.v0();
+        float va1 = crop ? vMid + (uv.v1() - vMid) * minusA : uv.v1();
+        float vb0 = crop ? vMid + (uv.v0() - vMid) * plusB : uv.v0();
+        float vb1 = crop ? vMid + (uv.v1() - vMid) * minusB : uv.v1();
+        drawWorldTriangle(tinted, a0, uStart, va0, a1, uStart, va1, b0, uEnd, vb0, r.blendMode());
+        drawWorldTriangle(tinted, a1, uStart, va1, b1, uEnd, vb1, b0, uEnd, vb0, r.blendMode());
     }
 
     public void drawWorldTriangle(TintedTexture img, Vec3 wa, float ua, float va, Vec3 wb, float ub, float vb,

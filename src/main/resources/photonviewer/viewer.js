@@ -26,7 +26,9 @@
         canvas,
         getBase: () => page.base,
         getApplied: () => page.applied,
-        setApplied: sequence => { page.applied = sequence; },
+        setApplied: sequence => {
+            page.applied = sequence;
+        },
         host,
         onFailure: fail,
         outOfDate: OUT_OF_DATE,

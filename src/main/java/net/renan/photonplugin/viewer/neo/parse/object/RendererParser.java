@@ -73,7 +73,7 @@ final class RendererParser {
         RenderSettings.Layer layer = "Opaque".equals(r.getString("layer", "Translucent"))
                 ? RenderSettings.Layer.OPAQUE : RenderSettings.Layer.TRANSLUCENT;
         RenderSettings.VertexSorting sorting = RenderSettings.VertexSorting.parse(r.getString("vertexSortingMode", "NONE"));
-        // adds the sorting layer, sort-by-distance and the fudge; files without them sort as before
+        // adds the sorting layer, sort-by-distance and the fudge; files without them use the defaults
         NbtTag.CompoundTag portalTag = r.getCompound("portal");
         RenderSettings.Portal portal = portalTag.getBoolean("_enable", false)
                 ? new RenderSettings.Portal(RenderSettings.Portal.Role.parse(portalTag.getString("role", "MASK")),

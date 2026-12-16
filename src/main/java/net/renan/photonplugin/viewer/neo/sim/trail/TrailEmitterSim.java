@@ -3,6 +3,7 @@ package net.renan.photonplugin.viewer.neo.sim.trail;
 import net.renan.photonplugin.viewer.common.math.ColorMath;
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.common.model.UvRect;
+import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.neo.model.object.TrailConfig;
 import net.renan.photonplugin.viewer.neo.model.scene.Transform;
 import net.renan.photonplugin.viewer.neo.sim.ConfigOverrides;
@@ -18,6 +19,10 @@ public final class TrailEmitterSim {
     private static final int MAX_COLOR_STEPS = 4;
 
     private static final int MAX_RIBBON_VERTICES = 256;
+    // Photon's cap on the points one smoothed gap may gain: a head that jumps far in a tick must not stall the frame
+    private static final int MAX_SMOOTH_STEPS = 256;
+    // two path points closer than this (squared) are the same point
+    private static final float COINCIDENT_DISTANCE_SQ = 1e-8f;
 
     private final TrailConfig authored;
     private final java.util.Map<String, Object> overrides = new java.util.HashMap<>();
@@ -78,8 +83,9 @@ public final class TrailEmitterSim {
 
     // Smooths the trail: between two consecutive vertices farther apart than the minimum distance (at least 0.05),
     // inserts Catmull-Rom points with interpolated life, color and width. Nearly straight runs (cosine with the
-    // previous segment > 0.99) get no points. With up to 2 vertices it returns the list itself.
-    private static List<Tail> generateSmoothPath(List<Tail> vertices, float distance) {
+    // previous segment > 0.99) get no points. With up to 2 vertices it returns the list itself. A Window trail counts
+    // the points by the gap over the minimum distance, a per-vertex one by its square; both are capped.
+    private static List<Tail> generateSmoothPath(List<Tail> vertices, float distance, boolean window) {
         if (vertices.size() <= 2) {
             return vertices;
         }
@@ -92,8 +98,12 @@ public final class TrailEmitterSim {
             Tail nextTail = vertices.get(i + 1);
             Vec3 curr = currTail.position;
             Vec3 next = nextTail.position;
-            Vec3 dir = new Vec3(next).sub(curr).normalize();
+            Vec3 dir = new Vec3(next).sub(curr);
             smooth.add(currTail.copy());
+            if (dir.lengthSquared() <= 1e-12f || !Float.isFinite(dir.lengthSquared())) {
+                continue;
+            }
+            dir.normalize();
 
             if (prevDir != null && dir.dot(prevDir) > 0.99f) {
                 prevDir = dir;
@@ -101,7 +111,9 @@ public final class TrailEmitterSim {
             }
             float distSq = new Vec3(curr).sub(next).lengthSquared();
             if (distSq > minDistanceSq) {
-                int steps = (int) (distSq / minDistanceSq);
+                int steps = Math.min(MAX_SMOOTH_STEPS, window
+                        ? (int) Math.ceil(Math.sqrt(distSq / minDistanceSq))
+                        : (int) (distSq / minDistanceSq));
                 for (int j = 1; j < steps; j++) {
                     float t = j / (float) steps;
                     Vec3 interp = catmullRom(vertices.get(Math.max(i - 1, 0)).position, curr, next,
@@ -142,6 +154,33 @@ public final class TrailEmitterSim {
 
     private static int channel(float v) {
         return Math.max(0, Math.min(255, Math.round(v * 255f)));
+    }
+
+    // How far each side of every section may reach so the ribbon does not fold over in a turn tighter than its width
+    private static float[] ribbonSides(List<Section> sections, Vec3 cameraPos, float facing) {
+        int n = sections.size();
+        float[] positions = new float[3 * n];
+        float[] offsets = new float[3 * n];
+        float[] views = new float[3 * n];
+        for (int k = 0; k < n; k++) {
+            Section s = sections.get(k);
+            int p = 3 * k;
+            float x = s.position().x - cameraPos.x, y = s.position().y - cameraPos.y, z = s.position().z - cameraPos.z;
+            positions[p] = x;
+            positions[p + 1] = y;
+            positions[p + 2] = z;
+            offsets[p] = s.side().x * s.width();
+            offsets[p + 1] = s.side().y * s.width();
+            offsets[p + 2] = s.side().z * s.width();
+            float distance = (float) Math.sqrt(x * x + y * y + z * z);
+            float inverse = distance > 0f ? 1f / distance : 0f;
+            views[p] = x * inverse;
+            views[p + 1] = y * inverse;
+            views[p + 2] = z * inverse;
+        }
+        float[] sides = new float[2 * n];
+        RibbonSides.scales(positions, offsets, views, n, facing, sides);
+        return sides;
     }
 
     public void setLifetimeSupplier(Supplier<Float> supplier) {
@@ -335,7 +374,7 @@ public final class TrailEmitterSim {
         } else {
             updateTails(dt);
             updateRawTailsProperties();
-            tails = config.smoothInterpolation ? generateSmoothPath(rawTails, config.minVertexDistance) : rawTails;
+            tails = config.smoothInterpolation ? generateSmoothPath(rawTails, config.minVertexDistance, false) : rawTails;
         }
         if (onUpdate != null) {
             onUpdate.run();
@@ -398,8 +437,11 @@ public final class TrailEmitterSim {
                 return points.isEmpty();
             }
         });
+        TrailLength.trim(points, config.maxLength, null);
         updateProperties(points);
-        List<Tail> result = config.smoothInterpolation ? generateSmoothPath(points, config.minVertexDistance) : points;
+        List<Tail> result = config.smoothInterpolation ? generateSmoothPath(points, config.minVertexDistance, true) : points;
+        // on the points drawn, so smoothing can't round off where the fade starts
+        TrailLength.fade(result, config.maxLength, config.lengthFade, null);
         if (localToWorld != null) {
             for (Tail tail : result) {
                 tail.position.set(localToWorld.apply(tail.position));
@@ -526,33 +568,28 @@ public final class TrailEmitterSim {
             if (tails.isEmpty()) {
                 return out;
             }
-            list = new ArrayList<>(tails);
-            Vec3 headPos = headPosition.at(partial);
-            boolean pushHead = true;
-            Vec3 lastPos = list.get(list.size() - 1).position;
-            if (lastPos.x == headPos.x && lastPos.y == headPos.y && lastPos.z == headPos.z) {
-                pushHead = false;
-            }
-            if (pushHead) {
-                Tail oldest = list.get(0);
-                list.add(new Tail(new Vec3(headPos), 100, oldest.r, oldest.g, oldest.b, oldest.a, oldest.width));
-            }
+            list = projectPerVertexFrame(partial);
         }
         int size = list.size();
         if (size < 2) {
             return out;
         }
 
+        // the oldest raw points set the pace the first run is cut at (the length cut composes with it)
         float lerpDur = 0;
         float t = 0;
         if (!fixedFrame && rawTails.size() > 1) {
             lerpDur = rawTails.get(1).life - rawTails.get(0).life;
-            t = 1 - (rawTails.get(0).life + 1 - partial) / lerpDur;
+            if (lerpDur > 1e-6f) {
+                t = 1 - (rawTails.get(0).life + 1 - partial) / lerpDur;
+            }
         }
 
         float[] real = realColor(partial);
-        List<Vertex> vertices = new ArrayList<>();
-        Vec3 lastNormal = null;
+        List<Section> sections = new ArrayList<>(size);
+        boolean hasSide = false;
+        float widthSum = 0;
+        float lastX = 0, lastY = 0, lastZ = 0;
         for (int i = 0; i < size - 1; i++) {
             Tail tail = list.get(i);
             Tail nextTail = list.get(i + 1);
@@ -562,89 +599,162 @@ public final class TrailEmitterSim {
                 if (tail.life - partial < 0f && nextTail.life - partial < 0) {
                     continue;
                 }
-                float currT = tail.life / lerpDur;
-                float nextT = nextTail.life / lerpDur;
-                if (nextT < t) {
+                if (lerpDur > 1e-6f) {
+                    float currT = tail.life / lerpDur;
+                    float nextT = nextTail.life / lerpDur;
+                    if (nextT < t) {
+                        continue;
+                    }
+                    if (currT <= t && t <= nextT && nextT - currT > 1e-6f) {
+                        pos.lerp(next, (t - currT) / (nextT - currT));
+                    }
+                }
+            }
+            float vx = next.x - pos.x, vy = next.y - pos.y, vz = next.z - pos.z;
+            if (!(vx * vx + vy * vy + vz * vz > COINCIDENT_DISTANCE_SQ)) {
+                continue;
+            }
+            float x = pos.x - cameraPos.x, y = pos.y - cameraPos.y, z = pos.z - cameraPos.z;
+            float sx = vy * z - vz * y, sy = vz * x - vx * z, sz = vx * y - vy * x;
+            float length = sx * sx + sy * sy + sz * sz;
+            if (length > 0f && Float.isFinite(length)) {
+                float inverse = (float) (1 / Math.sqrt(length));
+                sx *= inverse;
+                sy *= inverse;
+                sz *= inverse;
+            } else {
+                // the segment points straight at the camera: it keeps the side of the one before
+                if (!hasSide) {
                     continue;
                 }
-                if (lerpDur > 0 && currT <= t && t <= nextT) {
-                    pos.lerp(next, (t - currT) / (nextT - currT));
-                }
+                sx = lastX;
+                sy = lastY;
+                sz = lastZ;
             }
-            Vec3 vec = new Vec3(next).sub(pos);
-            Vec3 toTail = new Vec3(pos).sub(cameraPos);
-            Vec3 normal = Vec3.cross(vec, toTail).normalize();
-            if (lastNormal == null) {
-                lastNormal = normal;
+            if (!hasSide) {
+                lastX = sx;
+                lastY = sy;
+                lastZ = sz;
+                hasSide = true;
             }
-            Vec3 avg = new Vec3(lastNormal).add(normal).mul(0.5f);
             UvRect uv = uvs(i, size, partial);
-            vertices.add(new Vertex(pos, avg, tail.width, packColor(real, tail.r, tail.g, tail.b, tail.a),
-                    uv.u0(), uv.v0(), uv.v1()));
-            lastNormal = normal;
+            widthSum += tail.width;
+            sections.add(new Section(pos, new Vec3((lastX + sx) * 0.5f, (lastY + sy) * 0.5f, (lastZ + sz) * 0.5f),
+                    tail.width, packColor(real, tail.r, tail.g, tail.b, tail.a), uv.u0(), uv.v0(), uv.v1()));
+            lastX = sx;
+            lastY = sy;
+            lastZ = sz;
         }
 
         int headIndex = size - 1;
-        if (headIndex > 0 && lastNormal != null) {
+        if (headIndex > 0 && hasSide) {
             Tail head = list.get(headIndex);
             UvRect uv = uvs(headIndex - 1, size, partial);
-            vertices.add(new Vertex(new Vec3(head.position), new Vec3(lastNormal), head.width,
+            // the head takes the last segment's side as it is, and continues with its u1
+            sections.add(new Section(new Vec3(head.position), new Vec3(lastX, lastY, lastZ), head.width,
                     packColor(real, head.r, head.g, head.b, head.a), uv.u1(), uv.v0(), uv.v1()));
         }
 
-        if (vertices.size() > MAX_RIBBON_VERTICES) {
-            List<Vertex> kept = new ArrayList<>(MAX_RIBBON_VERTICES);
+        if (sections.size() > MAX_RIBBON_VERTICES) {
+            List<Section> kept = new ArrayList<>(MAX_RIBBON_VERTICES);
             for (int k = 0; k < MAX_RIBBON_VERTICES; k++) {
-                kept.add(vertices.get(Math.round(k * (vertices.size() - 1f) / (MAX_RIBBON_VERTICES - 1))));
+                kept.add(sections.get(Math.round(k * (sections.size() - 1f) / (MAX_RIBBON_VERTICES - 1))));
             }
-            vertices = kept;
+            sections = kept;
         }
-        for (int k = 0; k + 1 < vertices.size(); k++) {
-            Vertex a = vertices.get(k);
-            Vertex b = vertices.get(k + 1);
-            if (a.side().length() < 1e-5f || b.side().length() < 1e-5f) {
+
+        float[] sides = ribbonSides(sections, cameraPos, widthSum < 0 ? -1 : 1);
+        boolean crop = !config.squashTextureInTurns;
+        for (int k = 0; k + 1 < sections.size(); k++) {
+            addSegments(out, sections.get(k), sections.get(k + 1), sides[2 * k], sides[2 * k + 1], sides[2 * k + 2],
+                    sides[2 * k + 3], crop);
+        }
+        return out;
+    }
+
+    // The run between two sections, split in a few colour steps; each step is a flat quad of its own.
+    private void addSegments(List<Segment> out, Section a, Section b, float plusA, float minusA, float plusB,
+                             float minusB, boolean crop) {
+        if (a.side().length() < 1e-5f || b.side().length() < 1e-5f) {
+            return;
+        }
+        int delta = Math.max(Math.max(Math.abs(ColorMath.alpha(a.color()) - ColorMath.alpha(b.color())),
+                        Math.abs(ColorMath.red(a.color()) - ColorMath.red(b.color()))),
+                Math.max(Math.abs(ColorMath.green(a.color()) - ColorMath.green(b.color())),
+                        Math.abs(ColorMath.blue(a.color()) - ColorMath.blue(b.color()))));
+        int steps = Math.max(1, Math.min(MAX_COLOR_STEPS, (delta + 31) / 32));
+        boolean whole = plusA == 1f && minusA == 1f && plusB == 1f && minusB == 1f;
+        for (int s = 0; s < steps; s++) {
+            float t0 = s / (float) steps;
+            float t1 = (s + 1) / (float) steps;
+            Vec3 side0 = lerpVec(a.side(), b.side(), t0);
+            Vec3 side1 = lerpVec(a.side(), b.side(), t1);
+            float len0 = side0.length();
+            float len1 = side1.length();
+            if (len0 < 1e-5f || len1 < 1e-5f) {
                 continue;
             }
 
-            int delta = Math.max(Math.max(Math.abs(ColorMath.alpha(a.color()) - ColorMath.alpha(b.color())),
-                            Math.abs(ColorMath.red(a.color()) - ColorMath.red(b.color()))),
-                    Math.max(Math.abs(ColorMath.green(a.color()) - ColorMath.green(b.color())),
-                            Math.abs(ColorMath.blue(a.color()) - ColorMath.blue(b.color()))));
-            int steps = Math.max(1, Math.min(MAX_COLOR_STEPS, (delta + 31) / 32));
-            for (int s = 0; s < steps; s++) {
-                float t0 = s / (float) steps;
-                float t1 = (s + 1) / (float) steps;
-                Vec3 side0 = lerpVec(a.side(), b.side(), t0);
-                Vec3 side1 = lerpVec(a.side(), b.side(), t1);
-                float len0 = side0.length();
-                float len1 = side1.length();
-                if (len0 < 1e-5f || len1 < 1e-5f) {
-                    continue;
-                }
-
-                float w0 = 2f * (a.width() + (b.width() - a.width()) * t0) * len0;
-                float w1 = 2f * (a.width() + (b.width() - a.width()) * t1) * len1;
-                int color = ColorMath.blendArgb(a.color(), b.color(), (t0 + t1) * 0.5f);
-                out.add(new Segment(lerpVec(a.position(), b.position(), t0), lerpVec(a.position(), b.position(), t1),
-                        side0.normalize(), side1.normalize(), w0, w1, color, color,
-                        new UvRect(a.u() + (b.u() - a.u()) * t0, a.v0(),
-                                a.u() + (b.u() - a.u()) * t1, a.v1())));
-            }
+            float w0 = 2f * (a.width() + (b.width() - a.width()) * t0) * len0;
+            float w1 = 2f * (a.width() + (b.width() - a.width()) * t1) * len1;
+            int color = ColorMath.blendArgb(a.color(), b.color(), (t0 + t1) * 0.5f);
+            RenderItem.RibbonCut cut = whole ? null : new RenderItem.RibbonCut(
+                    lerp(t0, plusA, plusB), lerp(t0, minusA, minusB), lerp(t1, plusA, plusB), lerp(t1, minusA, minusB), crop);
+            out.add(new Segment(lerpVec(a.position(), b.position(), t0), lerpVec(a.position(), b.position(), t1),
+                    side0.normalize(), side1.normalize(), w0, w1, color, color,
+                    new UvRect(a.u() + (b.u() - a.u()) * t0, a.v0(), a.u() + (b.u() - a.u()) * t1, a.v1()), cut));
         }
-        return out;
+    }
+
+    // A per-vertex trail's points for the frame: the stored path, cut to Max Length with the live head ending it (the
+    // renderer then pushes that head itself). The head keeps the colour of the oldest point as it was before the fade.
+    private List<Tail> projectPerVertexFrame(float partial) {
+        Vec3 headPos = headPosition.at(partial);
+        List<Tail> list;
+        float[] headRgba = null;
+        if (config.maxLength > 0f) {
+            list = new ArrayList<>(tails.size());
+            for (int i = TrailLength.oldestWithin(rawTails, config.maxLength, headPos); i < rawTails.size(); i++) {
+                list.add(rawTails.get(i).copy());
+            }
+            TrailLength.trim(list, config.maxLength, headPos);
+            updateProperties(list);
+            if (config.smoothInterpolation) {
+                list = generateSmoothPath(list, config.minVertexDistance, false);
+            }
+            if (config.lengthFade > 0f && !list.isEmpty()) {
+                Tail oldest = list.get(0);
+                headRgba = new float[]{oldest.r, oldest.g, oldest.b, oldest.a};
+                TrailLength.fade(list, config.maxLength, config.lengthFade, headPos);
+            }
+        } else {
+            list = new ArrayList<>(tails);
+        }
+        if (list.isEmpty()) {
+            return list;
+        }
+        Vec3 lastPos = list.get(list.size() - 1).position;
+        if (lastPos.x != headPos.x || lastPos.y != headPos.y || lastPos.z != headPos.z) {
+            Tail oldest = list.get(0);
+            float[] c = headRgba != null ? headRgba : new float[]{oldest.r, oldest.g, oldest.b, oldest.a};
+            list.add(new Tail(new Vec3(headPos), 100, c[0], c[1], c[2], c[3], oldest.width));
+        }
+        return list;
     }
 
     public record RibbonPoint(Vec3 position, float[] rgba, float sizeFactor) {
     }
 
+    // cut: how far each side of the two ends reaches (null: all the way); see RenderItem.RibbonCut
     public record Segment(Vec3 a, Vec3 b, Vec3 sideA, Vec3 sideB, float widthA, float widthB, int colorA,
-                          int colorB, UvRect uv) {
+                          int colorB, UvRect uv, RenderItem.RibbonCut cut) {
     }
 
-    private record Vertex(Vec3 position, Vec3 side, float width, int color, float u, float v0, float v1) {
+    // One cross-section of the ribbon: its centre, the (not normalized) side it extends along, and what it is drawn with
+    private record Section(Vec3 position, Vec3 side, float width, int color, float u, float v0, float v1) {
     }
 
-    private static final class Tail {
+    static final class Tail {
         final Vec3 position;
         float life;
         float r;

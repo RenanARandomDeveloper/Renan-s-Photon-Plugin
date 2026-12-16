@@ -393,14 +393,7 @@ public final class AraTrailSim {
         if (last.discontinuous) {
             return;
         }
-        Mat4 worldToTrail = worldToTrail();
-        last.position = worldToTrail.transformPosition(worldPosition());
-        last.normal = worldToTrail.transformDirection(worldForward());
-        last.tangent = worldToTrail.transformDirection(worldRight());
-        if (points.size() > 1) {
-            Point prev = points.get(points.size() - 2);
-            last.texcoord = prev.texcoord + last.position.copy().sub(prev.position).length();
-        }
+        snapHead(last, worldToTrail(), 1f);
     }
 
     // Spends the points' life. A point with no life is only removed when the next one (or the next two, with smoothness
@@ -440,28 +433,37 @@ public final class AraTrailSim {
         return new CurveFrame(point, forward, trailToWorld().transformDirection(worldUp()), tangent);
     }
 
-    private List<RenderVertex> buildSpan(int start, int end, Vec3 cameraPositionWorld) {
-        List<Point> trail = renderablePoints(start, end);
+    // One discontinuity-delimited run [start..end] as ribbon vertices (newest first, or oldest first for NewerOnTop).
+    // headDistance is how far along the drawn trail the run's newest point lies from the head, which Max Length and
+    // Length Fade measure from (Photon's walkSpan).
+    private List<RenderVertex> buildSpan(int start, int end, Vec3 cameraPositionWorld, float headDistance) {
+        float maxLength = config.maxLength;
+        float spanLength = maxLength - headDistance;
+        // the points that are drawn: the run cut to Max Length (the spline still takes its tangent from one more point)
+        List<Point> trail = renderablePoints(oldestWithin(points, start, end, spanLength), end);
+        trimToLength(trail, spanLength);
+        dropCoincident(trail);
         if (config.sorting == AraTrailConfig.Sorting.NEWER_ON_TOP) {
             Collections.reverse(trail);
         }
-        if (trail.size() < 2) {
+        int count = trail.size();
+        if (count < 2) {
             return List.of();
         }
         Vec3 localCamPosition = worldToTrail().transformPosition(cameraPositionWorld);
         CurveFrame frame = config.alignment == AraTrailConfig.Alignment.VELOCITY ? initializeCurveFrame(trail) : null;
 
         float totalLength = 0;
-        for (int i = 0; i < trail.size() - 1; i++) {
-            totalLength += trail.get(i).position.copy().sub(trail.get(i + 1).position).length();
+        for (int i = 0; i < count - 1; i++) {
+            totalLength += distance(trail.get(i).position, trail.get(i + 1).position);
         }
-        totalLength = Math.max(totalLength, 1e-5f);
+        totalLength = Math.max(totalLength, EPSILON);
 
         float normalizedLife = clamp01(emitterT());
         int timeColor = (int) config.colorOverTime.get(normalizedLife, () -> (double) memRandom("trails-colorOverTime"));
         float timeThickness = (float) config.thicknessOverTime.get(normalizedLife, () -> (double) memRandom("trails-thicknessOverTime"));
 
-        List<RenderVertex> out = new ArrayList<>(trail.size());
+        List<RenderVertex> out = new ArrayList<>(count);
         float partialLength = 0;
 
         float vCoord = config.textureMode == AraTrailConfig.TextureMode.STRETCH
@@ -470,12 +472,34 @@ public final class AraTrailSim {
         if (config.sorting == AraTrailConfig.Sorting.NEWER_ON_TOP) {
             vCoord = 1 - vCoord;
         }
-        for (int i = trail.size() - 1; i >= 0; i--) {
+
+        // the newest end eases from the direction over a half width of trail into the local one, so a segment there too
+        // short to point anywhere (a point drifting onto the head) can't swing the tip round from frame to frame
+        boolean newestFirst = config.sorting == AraTrailConfig.Sorting.OLDER_ON_TOP;
+        boolean viewAligned = config.alignment == AraTrailConfig.Alignment.VIEW;
+        float viewThickness = config.thickness * thicknessMultiplier * timeThickness;
+        float headReach = 0;
+        Vec3 headChord = new Vec3();
+        if (viewAligned) {
+            headReach = Math.abs(viewThickness * trail.get(newestFirst ? count - 1 : 0).thickness);
+            if (!(headReach > 0f) || !headChord(trail, newestFirst, headReach, localCamPosition, headChord)) {
+                headReach = 0;
+            }
+        }
+
+        // per walked point, for RibbonSides: where it is, how far its + side reaches, and the way it is seen along
+        float[] positions = new float[3 * count];
+        float[] offsets = new float[3 * count];
+        float[] normals = new float[3 * count];
+        Vec3 facing = new Vec3();
+        for (int i = count - 1; i >= 0; i--) {
+            Point point = trail.get(i);
             int nextIndex = Math.max(i - 1, 0);
-            int prevIndex = Math.min(i + 1, trail.size() - 1);
-            Vec3 nextV = trail.get(nextIndex).position.copy().sub(trail.get(i).position);
-            Vec3 prevV = trail.get(i).position.copy().sub(trail.get(prevIndex).position);
+            int prevIndex = Math.min(i + 1, count - 1);
+            Vec3 nextV = trail.get(nextIndex).position.copy().sub(point.position);
+            Vec3 prevV = point.position.copy().sub(trail.get(prevIndex).position);
             float sectionLength = nextIndex == i ? prevV.length() : nextV.length();
+            float fromSpanHead = newestFirst ? partialLength : totalLength - partialLength;
             boolean nextZero = nextV.lengthSquared() < EPSILON;
             boolean prevZero = prevV.lengthSquared() < EPSILON;
             if (!nextZero) {
@@ -491,53 +515,259 @@ public final class AraTrailSim {
                 prevV.set(nextV);
             }
 
-            Vec3 tangent = config.alignment == AraTrailConfig.Alignment.LOCAL
-                    ? trail.get(i).tangent.copy().normalize()
-                    : new Vec3(nextV).add(prevV).mul(0.5f);
+            Vec3 tangent;
+            if (config.alignment == AraTrailConfig.Alignment.LOCAL) {
+                tangent = point.tangent.copy().normalize();
+            } else if (viewAligned) {
+                facingTangent(localCamPosition, point.position, nextV, prevV, facing);
+                if (fromSpanHead < headReach) {
+                    float local = fromSpanHead / headReach;
+                    facing.mul(local).add(new Vec3(headChord).mul(1 - local));
+                }
+                tangent = facing.copy();
+            } else {
+                tangent = new Vec3(nextV).add(prevV).mul(0.5f);
+                // the trail turns straight back on itself: the two directions cancel (NaN frame)
+                if (tangent.lengthSquared() < 1e-8f) {
+                    tangent.set(prevV);
+                }
+            }
 
             Vec3 normal;
             Vec3 bitangent;
             if (config.alignment == AraTrailConfig.Alignment.LOCAL) {
-                normal = trail.get(i).normal.copy().normalize();
-                bitangent = Vec3.cross(tangent, normal).normalize();
-            } else if (config.alignment == AraTrailConfig.Alignment.VIEW) {
-                normal = new Vec3(localCamPosition).sub(trail.get(i).position).normalize();
-                bitangent = Vec3.cross(tangent, normal).normalize();
+                normal = point.normal.copy().normalize();
+            } else if (viewAligned) {
+                normal = new Vec3(localCamPosition).sub(point.position).normalize();
             } else {
-                normal = frame.transport(tangent, trail.get(i).position).copy().normalize();
-                bitangent = frame.bitangent.copy().normalize();
+                normal = frame.transport(tangent, point.position).copy().normalize();
             }
+            if (config.alignment == AraTrailConfig.Alignment.VELOCITY) {
+                bitangent = frame.bitangent.copy();
+            } else {
+                bitangent = Vec3.cross(tangent, normal);
+                if (bitangent.lengthSquared() < 1e-12f) {
+                    // heading straight at the camera: any section across the view will do
+                    boolean flat = Math.abs(normal.y) < 0.9f;
+                    bitangent = Vec3.cross(new Vec3(flat ? 0 : 1, flat ? 1 : 0, 0), normal);
+                }
+            }
+            bitangent.normalize();
 
             float normalizedLength = config.sorting == AraTrailConfig.Sorting.OLDER_ON_TOP
                     ? partialLength / totalLength : (totalLength - partialLength) / totalLength;
             partialLength += sectionLength;
-            float normalizedSegmentLife = Float.isInfinite(lifeTime) ? 1f : clamp01(1 - trail.get(i).life / Math.max(lifeTime, 1e-5f));
+            float normalizedSegmentLife = Float.isInfinite(lifeTime) ? 1f : clamp01(1 - point.life / Math.max(lifeTime, 1e-5f));
 
             int lengthColor = (int) config.colorOverLength.get(normalizedLength, () -> (double) memRandom("trails-colorOverLength"));
             int segmentColor = (int) config.colorOverSegmentTime.get(normalizedSegmentLife,
                     () -> (double) memRandom("trails-colorOverSegmentTime"));
-            int combinedColor = ColorMath.multiplyArgb(trail.get(i).color,
+            int combinedColor = ColorMath.multiplyArgb(point.color,
                     ColorMath.multiplyArgb(timeColor, ColorMath.multiplyArgb(lengthColor, segmentColor)));
             combinedColor = applyColorMultiplier(combinedColor);
+            combinedColor = withAlphaScaled(combinedColor,
+                    lengthFadeAlpha(headDistance + fromSpanHead, maxLength, config.lengthFade));
 
             float lengthThickness = (float) config.thicknessOverLength.get(normalizedLength,
                     () -> (double) memRandom("trails-thicknessOverLength"));
             float segmentThickness = (float) config.thicknessOverSegmentTime.get(normalizedSegmentLife,
                     () -> (double) memRandom("trails-thicknessOverSegmentTime"));
-            float finalThickness = config.thickness * thicknessMultiplier * trail.get(i).thickness * timeThickness
+            float finalThickness = config.thickness * thicknessMultiplier * point.thickness * timeThickness
                     * segmentThickness * lengthThickness;
 
             if (config.textureMode == AraTrailConfig.TextureMode.WORLD_TILE) {
-                vCoord = config.tileAnchor + trail.get(i).texcoord * config.uvFactor;
+                vCoord = config.tileAnchor + point.texcoord * config.uvFactor;
             }
             float u = vCoord;
             float uvDelta = config.textureMode == AraTrailConfig.TextureMode.STRETCH ? sectionLength / totalLength : sectionLength;
             vCoord += config.uvFactor * (config.sorting == AraTrailConfig.Sorting.NEWER_ON_TOP ? uvDelta : -uvDelta);
 
-            out.add(new RenderVertex(trailToWorld().transformPosition(trail.get(i).position), tangent, normal,
-                    bitangent, combinedColor, finalThickness, u, u));
+            int walked = count - 1 - i;
+            int p = 3 * walked;
+            positions[p] = point.position.x;
+            positions[p + 1] = point.position.y;
+            positions[p + 2] = point.position.z;
+            offsets[p] = bitangent.x * finalThickness;
+            offsets[p + 1] = bitangent.y * finalThickness;
+            offsets[p + 2] = bitangent.z * finalThickness;
+            normals[p] = normal.x;
+            normals[p + 1] = normal.y;
+            normals[p + 2] = normal.z;
+            out.add(new RenderVertex(trailToWorld().transformPosition(point.position), tangent, normal,
+                    bitangent, combinedColor, finalThickness, u, u, 1f, 1f));
+        }
+
+        // the inside of a turn tighter than the ribbon is wide would fold over: its sides are pulled in
+        float[] sides = new float[2 * count];
+        float side = viewAligned ? Math.signum(viewThickness) : 0f;
+        RibbonSides.scales(positions, offsets, normals, count, side, sides);
+        for (int k = 0; k < count; k++) {
+            float plus = sides[2 * k];
+            float minus = sides[2 * k + 1];
+            if (plus != 1f || minus != 1f) {
+                RenderVertex v = out.get(k);
+                out.set(k, new RenderVertex(v.position(), v.tangent(), v.normal(), v.bitangent(), v.color(),
+                        v.thickness(), v.u(), v.vCoord(), plus, minus));
+            }
         }
         return out;
+    }
+
+    // Distance between two points of the trail.
+    private static float distance(Vec3 a, Vec3 b) {
+        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static float distanceSquared(Vec3 a, Vec3 b) {
+        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static int withAlphaScaled(int argb, float factor) {
+        if (factor >= 1f) {
+            return argb;
+        }
+        return ColorMath.pack(clampByte(Math.round(ColorMath.alpha(argb) * Math.max(0f, factor))),
+                ColorMath.red(argb), ColorMath.green(argb), ColorMath.blue(argb));
+    }
+
+    // How opaque a point `fromHead` along the trail stays as it nears the Max Length cut.
+    static float lengthFadeAlpha(float fromHead, float maxLength, float fade) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength) || !(fade > 0f)) {
+            return 1;
+        }
+        return clamp01((maxLength - fromHead) / (Math.min(fade, 1f) * maxLength));
+    }
+
+    // The oldest of points start..end a run cut to maxLength needs: the one before the segment the cut falls in, which
+    // the smoothing spline still takes its tangent from. The spline is never shorter than the polyline.
+    static int oldestWithin(List<Point> points, int start, int end, float maxLength) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
+            return start;
+        }
+        float length = 0;
+        for (int j = end - 1; j > start; j--) {
+            length += distance(points.get(j).position, points.get(j + 1).position);
+            if (length > maxLength) {
+                return j - 1;
+            }
+        }
+        return start;
+    }
+
+    // Drops the oldest end of a drawable run (oldest first) so it is at most maxLength long, cutting a new oldest point in
+    // where the limit falls. The run may hold the simulated points themselves: they are never mutated.
+    static void trimToLength(List<Point> trail, float maxLength) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
+            return;
+        }
+        int size = trail.size();
+        float remaining = maxLength;
+        for (int j = size - 2; j >= 0; j--) {
+            float segment = distance(trail.get(j).position, trail.get(j + 1).position);
+            if (segment > remaining) {
+                float f = remaining / segment;
+                int keepFrom = j + 1;
+                if (f > 1e-6f) {
+                    trail.set(j, Point.lerp(trail.get(j + 1), trail.get(j), f));
+                    keepFrom = j;
+                }
+                trail.subList(0, keepFrom).clear();
+                return;
+            }
+            remaining -= segment;
+        }
+    }
+
+    // Merges neighbours too close to take a direction from, keeping the newer one: a zero-length end segment (the head
+    // drawn back onto the last emitted point, a fully retracted tail) has no tangent and made NaN.
+    static void dropCoincident(List<Point> trail) {
+        int size = trail.size();
+        int kept = 0;
+        for (int i = 0; i < size; i++) {
+            if (i < size - 1 && distanceSquared(trail.get(i).position, trail.get(i + 1).position) < EPSILON) {
+                continue;
+            }
+            trail.set(kept++, trail.get(i));
+        }
+        trail.subList(kept, size).clear();
+    }
+
+    // A camera-facing flat ribbon's tangent: the bisector of the two directions as they look on screen. The plain average
+    // leans towards a segment heading at or away from the camera, far enough that the section crosses the other segment.
+    static void facingTangent(Vec3 camera, Vec3 position, Vec3 next, Vec3 prev, Vec3 dest) {
+        float vx = camera.x - position.x, vy = camera.y - position.y, vz = camera.z - position.z;
+        float view = vx * vx + vy * vy + vz * vz;
+        if (!(view > 1e-12f)) {
+            dest.set(next).add(prev).mul(0.5f);
+            return;
+        }
+        float inverseView = 1f / view;
+        float along = (next.x * vx + next.y * vy + next.z * vz) * inverseView;
+        float nx = next.x - vx * along, ny = next.y - vy * along, nz = next.z - vz * along;
+        along = (prev.x * vx + prev.y * vy + prev.z * vz) * inverseView;
+        float px = prev.x - vx * along, py = prev.y - vy * along, pz = prev.z - vz * along;
+        float nextLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        float prevLength = (float) Math.sqrt(px * px + py * py + pz * pz);
+        // a segment heading straight at the camera has no direction on screen: the other one decides
+        if (nextLength < 1e-6f && prevLength < 1e-6f) {
+            dest.set(next).add(prev).mul(0.5f);
+            return;
+        }
+        if (nextLength < 1e-6f) {
+            nx = px;
+            ny = py;
+            nz = pz;
+            nextLength = prevLength;
+        } else if (prevLength < 1e-6f) {
+            px = nx;
+            py = ny;
+            pz = nz;
+            prevLength = nextLength;
+        }
+        float halfNext = 0.5f / nextLength, halfPrev = 0.5f / prevLength;
+        dest.set(nx * halfNext + px * halfPrev, ny * halfNext + py * halfPrev, nz * halfNext + pz * halfPrev);
+        if (dest.lengthSquared() < 1e-8f) {
+            dest.set(vy * pz - vz * py, vz * px - vx * pz, vx * py - vy * px).normalize();
+        }
+    }
+
+    // The direction from the newest point to the point `reach` further along the trail (the far end if it's shorter), as
+    // seen from the camera and pointing the way the walk goes. False when there is none on screen.
+    static boolean headChord(List<Point> trail, boolean newestFirst, float reach, Vec3 camera, Vec3 dest) {
+        int count = trail.size();
+        int head = newestFirst ? count - 1 : 0;
+        int step = newestFirst ? -1 : 1;
+        Vec3 from = trail.get(head).position;
+        dest.set(trail.get(newestFirst ? 0 : count - 1).position);
+        float travelled = 0;
+        for (int j = head; j + step >= 0 && j + step < count; j += step) {
+            Vec3 a = trail.get(j).position;
+            Vec3 b = trail.get(j + step).position;
+            float segment = distance(a, b);
+            if (travelled + segment >= reach) {
+                float f = segment > 0 ? (reach - travelled) / segment : 0;
+                dest.set(a).lerp(b, f);
+                break;
+            }
+            travelled += segment;
+        }
+        dest.sub(from);
+        if (!newestFirst) {
+            dest.negate();
+        }
+        float vx = camera.x - from.x, vy = camera.y - from.y, vz = camera.z - from.z;
+        float view = vx * vx + vy * vy + vz * vz;
+        if (view > 1e-12f) {
+            float along = (dest.x * vx + dest.y * vy + dest.z * vz) / view;
+            dest.add(-vx * along, -vy * along, -vz * along);
+        }
+        if (!(dest.lengthSquared() > 1e-12f)) {
+            return false;
+        }
+        dest.normalize();
+        return true;
     }
 
     // Ribbons ready to draw at the given tick fraction. Like Photon's renderer it ages every point by the fraction of the
@@ -572,20 +802,48 @@ public final class AraTrailSim {
                 tail.position = tail.position.copy().lerp(points.get(1).position, f);
             }
         }
+        // Keeps the head smooth between ticks: the newest point is posed like the emitter at this fraction of the tick
+        // (position, orientation, and its texcoord running on from the previous point), for the build only
         Point head = !removed && config.emit && !points.get(points.size() - 1).discontinuous
                 ? points.get(points.size() - 1) : null;
+        Vec3 savedNormal = null;
+        Vec3 savedTangent = null;
+        float savedTexcoord = 0;
         if (head != null) {
-            head.position = worldToTrail().transformPosition(worldPosition(partial));
+            savedNormal = head.normal;
+            savedTangent = head.tangent;
+            savedTexcoord = head.texcoord;
+            snapHead(head, worldToTrail(), partial);
         }
         try {
+            // the discontinuity-delimited runs [start..end]
+            List<int[]> runs = new ArrayList<>();
             int start = 0;
             for (int i = 0; i < points.size(); i++) {
                 if (points.get(i).discontinuous || i == points.size() - 1) {
-                    List<RenderVertex> span = buildSpan(start, i, cameraPositionWorld);
-                    if (span.size() > 1) {
-                        spans.add(span);
-                    }
+                    runs.add(new int[]{start, i});
                     start = i + 1;
+                }
+            }
+            // how far each run's newest point lies from the head along the drawn trail (the gaps between runs don't count)
+            float[] headDistance = new float[runs.size()];
+            boolean limited = config.maxLength > 0f && Float.isFinite(config.maxLength);
+            if (limited) {
+                float distance = 0;
+                for (int r = runs.size() - 1; r >= 0; r--) {
+                    headDistance[r] = distance;
+                    for (int j = runs.get(r)[0]; j < runs.get(r)[1]; j++) {
+                        distance += distance(points.get(j).position, points.get(j + 1).position);
+                    }
+                }
+            }
+            for (int r = 0; r < runs.size(); r++) {
+                if (limited && !(headDistance[r] < config.maxLength)) {
+                    continue;
+                }
+                List<RenderVertex> span = buildSpan(runs.get(r)[0], runs.get(r)[1], cameraPositionWorld, headDistance[r]);
+                if (span.size() > 1) {
+                    spans.add(span);
                 }
             }
         } finally {
@@ -594,8 +852,25 @@ public final class AraTrailSim {
                 point.life = savedLives[i];
                 point.position = savedPositions[i];
             }
+            if (head != null) { // restored before any tick observes it
+                head.normal = savedNormal;
+                head.tangent = savedTangent;
+                head.texcoord = savedTexcoord;
+            }
         }
         return spans;
+    }
+
+    // Poses the newest point like the emitter at the given fraction of the tick: position, orientation, and its texcoord
+    // runs on from the previous point.
+    private void snapHead(Point head, Mat4 worldToTrail, float partial) {
+        head.position = worldToTrail.transformPosition(worldPosition(partial));
+        head.normal = worldToTrail.transformDirection(worldForward());
+        head.tangent = worldToTrail.transformDirection(worldRight());
+        if (points.size() > 1) {
+            Point previous = points.get(points.size() - 2);
+            head.texcoord = previous.texcoord + distance(head.position, previous.position);
+        }
     }
 
     // Render-only: advances the positions "ticks" into the coming tick, sub-stepped by whole ticks like the simulation
@@ -627,6 +902,7 @@ public final class AraTrailSim {
             return result;
         }
         float sampleSize = 1f / config.smoothness;
+        Point culled = null;
         for (int i = start; i < end; i++) {
             int i0 = i == start ? start : i - 1;
             int i2 = i + 1;
@@ -637,28 +913,39 @@ public final class AraTrailSim {
             Point d = points.get(i3);
             for (int j = 0; j < config.smoothness; j++) {
                 float t = j * sampleSize;
-                if (c.position.copy().sub(b.position).lengthSquared() < config.smoothingDistance * config.smoothingDistance) {
-                    result.add(b);
+                float life = Float.isInfinite(a.life) || Float.isInfinite(b.life) || Float.isInfinite(c.life)
+                        || Float.isInfinite(d.life)
+                        ? Float.POSITIVE_INFINITY : catmullRom(a.life, b.life, c.life, d.life, t);
+                if (distanceSquared(b.position, c.position) < config.smoothingDistance * config.smoothingDistance) {
+                    culled = appendAlive(result, b, culled);
                     break;
                 }
-                float life = catmullRom(a.life, b.life, c.life, d.life, t);
-                if (life > 0) {
-                    Point interpolated = new Point(
-                            catmullRom3(a.position, b.position, c.position, d.position, t),
-                            catmullRom3(a.velocity, b.velocity, c.velocity, d.velocity, t),
-                            catmullRom3(a.tangent, b.tangent, c.tangent, d.tangent, t),
-                            catmullRom3(a.normal, b.normal, c.normal, d.normal, t),
-                            catmullRomColor(a.color, b.color, c.color, d.color, t),
-                            catmullRom(a.thickness, b.thickness, c.thickness, d.thickness, t),
-                            catmullRom(a.texcoord, b.texcoord, c.texcoord, d.texcoord, t), life);
-                    result.add(interpolated);
-                }
+                Point interpolated = new Point(
+                        catmullRom3(a.position, b.position, c.position, d.position, t),
+                        catmullRom3(a.velocity, b.velocity, c.velocity, d.velocity, t),
+                        catmullRom3(a.tangent, b.tangent, c.tangent, d.tangent, t),
+                        catmullRom3(a.normal, b.normal, c.normal, d.normal, t),
+                        catmullRomColor(a.color, b.color, c.color, d.color, t),
+                        catmullRom(a.thickness, b.thickness, c.thickness, d.thickness, t),
+                        catmullRom(a.texcoord, b.texcoord, c.texcoord, d.texcoord, t), life);
+                culled = appendAlive(result, interpolated, culled);
             }
         }
-        if (points.get(end).life > 0) {
-            result.add(points.get(end));
-        }
+        appendAlive(result, points.get(end), culled);
         return result;
+    }
+
+    // Adds a live sample, first cutting the tail exactly where life crossed 0 since the last culled one; returns the
+    // sample if it is culled (dead), else null.
+    private static Point appendAlive(List<Point> result, Point sample, Point culled) {
+        if (sample.life <= 0) {
+            return sample;
+        }
+        if (culled != null) {
+            result.add(Point.lerp(culled, sample, culled.life / (culled.life - sample.life)));
+        }
+        result.add(sample);
+        return null;
     }
 
     public static final class Point {
@@ -683,10 +970,28 @@ public final class AraTrailSim {
             this.texcoord = texcoord;
             this.life = life;
         }
+
+        // The point a fraction t of the way from a to b, every attribute interpolated.
+        static Point lerp(Point a, Point b, float t) {
+            return new Point(a.position.copy().lerp(b.position, t), a.velocity.copy().lerp(b.velocity, t),
+                    a.tangent.copy().lerp(b.tangent, t), a.normal.copy().lerp(b.normal, t),
+                    lerpColor(a.color, b.color, t), a.thickness + (b.thickness - a.thickness) * t,
+                    a.texcoord + (b.texcoord - a.texcoord) * t, a.life + (b.life - a.life) * t);
+        }
+
+        private static int lerpColor(int a, int b, float t) {
+            return ColorMath.pack(
+                    clampByte(Math.round(ColorMath.alpha(a) + (ColorMath.alpha(b) - ColorMath.alpha(a)) * t)),
+                    clampByte(Math.round(ColorMath.red(a) + (ColorMath.red(b) - ColorMath.red(a)) * t)),
+                    clampByte(Math.round(ColorMath.green(a) + (ColorMath.green(b) - ColorMath.green(a)) * t)),
+                    clampByte(Math.round(ColorMath.blue(a) + (ColorMath.blue(b) - ColorMath.blue(a)) * t)));
+        }
     }
 
+    // plus / minus: how far each side of the vertex reaches (0..1 of the thickness), less than 1 on the inside of a turn
+    // the ribbon would fold over in
     public record RenderVertex(Vec3 position, Vec3 tangent, Vec3 normal, Vec3 bitangent, int color, float thickness,
-                               float u, float vCoord) {
+                               float u, float vCoord, float plus, float minus) {
     }
 
     private static final class CurveFrame {

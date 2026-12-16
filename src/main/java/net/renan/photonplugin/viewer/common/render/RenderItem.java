@@ -43,10 +43,26 @@ public interface RenderItem {
     default void measure(GroundExtent extent) {
     }
 
+    /**
+     * How far each side of a ribbon segment's two ends reaches (0..1 of its half width; {@code plus} is the side the
+     * bitangent points to), so the inside of a tight turn does not fold over. {@code cropV} crops the cross-ribbon
+     * texture coordinate with the side, keeping the texture centred on the path instead of squashing it.
+     */
+    record RibbonCut(float plusA, float minusA, float plusB, float minusB, boolean cropV) {
+    }
+
     record RibbonSegmentItem(Vec3 a, Vec3 b, float widthA, float widthB, int colorA, int colorB, int blockLight,
                              int skyLight, IMaterial material, BlendMode blendMode, UvRect uv,
                              RenderSettings renderSettings,
-                             Vec3 bitangentA, Vec3 bitangentB, float depthKey) implements RenderItem {
+                             Vec3 bitangentA, Vec3 bitangentB, float depthKey, RibbonCut cut) implements RenderItem {
+        // a full-width ribbon (beams, and the trails of the Forge mode)
+        public RibbonSegmentItem(Vec3 a, Vec3 b, float widthA, float widthB, int colorA, int colorB, int blockLight,
+                                 int skyLight, IMaterial material, BlendMode blendMode, UvRect uv,
+                                 RenderSettings renderSettings, Vec3 bitangentA, Vec3 bitangentB, float depthKey) {
+            this(a, b, widthA, widthB, colorA, colorB, blockLight, skyLight, material, blendMode, uv, renderSettings,
+                    bitangentA, bitangentB, depthKey, null);
+        }
+
         @Override
         public String passKind() {
             return "ribbon";

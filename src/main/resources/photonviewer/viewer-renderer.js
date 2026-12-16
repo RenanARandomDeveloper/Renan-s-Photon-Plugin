@@ -305,7 +305,13 @@ void main() {
             maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
             const version = String(gl.getParameter(gl.VERSION));
             if (software) {
-                return {ok: false, reason: 'WebGL is software rendered (' + renderer + ')', renderer, version, maxTexture};
+                return {
+                    ok: false,
+                    reason: 'WebGL is software rendered (' + renderer + ')',
+                    renderer,
+                    version,
+                    maxTexture
+                };
             }
             if (maxTexture < MAX_TINTS) {
                 return {
@@ -658,6 +664,7 @@ void main() {
                 gl.colorMask(true, true, true, false);
             }
         }
+
         function drawPortalOp(op, frame) {
             if (op.a === 'mask') {
                 portal.mask = {skip: true};
