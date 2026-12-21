@@ -10,7 +10,7 @@ final class Blends {
     private Blends() {
     }
 
-    // Format read by viewer.js: [enabled, equation, source factor, destination factor].
+    // Format read by setBlend in viewer-renderer.js: [enabled, equation, source factor, destination factor].
     static String describe(BlendMode mode) {
         return "[" + mode.enableBlend() + ",\"" + mode.blendFunc() + "\",\"" + resolve(mode.srcColorFactor()) + "\",\""
                 + resolve(mode.dstColorFactor()) + "\"]";

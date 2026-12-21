@@ -7,12 +7,10 @@ import net.renan.photonplugin.viewer.neo.model.scene.ModelSource;
 
 import java.util.Random;
 
-// Mesh emission. useNormals (Photon 2.2.12's default; old files are stamped false by the data fixer) sends particles
-// along the surface normal and normalOffset lifts them off it. spawnMode picks points in order along the mesh instead
-// of at random. A texture mask reads the model's first UV set (a later set reads the corner at 0,0, as Photon does for
-// a mesh without it). singleMaterial restricts emission to one submesh, the materialIndex-th (clamped), as Photon does:
-// a submesh is a glTF primitive in file order, an OBJ or JSON model has just one and so emits whole, and so does a
-// glTF with a single primitive. Not previewed: vertex colours tinting the particles.
+// Mesh emission, as in Photon. useNormals sends particles along the surface normal and normalOffset lifts them off
+// it; spawnMode picks points in order instead of at random; a texture mask reads the model's first UV set;
+// singleMaterial emits only from the materialIndex-th submesh (a glTF primitive; OBJ and JSON models have just
+// one). Not previewed: vertex color tinting.
 public final class MeshShape implements EmitterShape {
     private final Type type;
     private final ModelSource modelSource;

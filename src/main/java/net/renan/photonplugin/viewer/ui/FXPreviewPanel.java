@@ -54,6 +54,8 @@ public final class FXPreviewPanel extends JPanel {
         }
     };
     private final Runnable backendDecided = this::onBackendDecided;
+    // A Chromium page of a viewer that has left the screen stays as this panel's surface for a while (see Parking).
+    private final Parking parking = new Parking(Parking.PARK_MILLIS, this::discardParked);
     private volatile PreviewSurface surface;
     private State state = State.EMPTY;
     private File currentFile;
@@ -354,6 +356,16 @@ public final class FXPreviewPanel extends JPanel {
     // A Chromium page that fails may do better the next time (it did not come up, or it stopped): the viewer gets a new
     // page, once, before it gives Chromium up for the CPU. A page that had drawn before it failed starts the count again.
     private void chromiumFailed(String reason, boolean retryable) {
+        if (!isDisplayable()) {
+            // the page that failed was parked: nobody is looking, so no new page is opened now; the viewer opens one
+            // (or uses the CPU, if Chromium has been given up) when it comes back
+            if (!retryable) {
+                PreviewBackend.disableChromium(reason);
+            }
+            parking.unpark();
+            install(cpuSurface());
+            return;
+        }
         if (surface instanceof ChromiumSurface failing && failing.hasDrawn()) {
             chromiumRetries = 0;
         }
@@ -384,6 +396,19 @@ public final class FXPreviewPanel extends JPanel {
         install(next);
         currentFile = null;
         setSelectedFile(file);
+    }
+
+    // The parked page has not been needed for the time Parking allows: it is given up and the viewer goes back to the CPU
+    // surface, which costs nothing, until it comes back.
+    private void discardParked() {
+        if (!isDisplayable() && !(surface instanceof RenderCanvas)) {
+            install(cpuSurface());
+        }
+    }
+
+    // Takes back the Chromium page parked when the viewer left, if it has not been given up.
+    private boolean reuseParked() {
+        return parking.unpark() && surface instanceof ChromiumSurface parked && parked.unpark();
     }
 
     // The Chromium check in progress when this viewer was created has finished: if it found Chromium good, the viewer,
@@ -446,9 +471,11 @@ public final class FXPreviewPanel extends JPanel {
             info.setRestoreSizeAction(null);
             info.setFullscreenAction(null);
         }
-        PreviewSurface chromium = openChromium();
-        if (chromium != null) {
-            install(chromium);
+        if (!reuseParked()) {
+            PreviewSurface chromium = openChromium();
+            if (chromium != null) {
+                install(chromium);
+            }
         }
         File file = detachedFile;
         detachedFile = null;
@@ -466,7 +493,9 @@ public final class FXPreviewPanel extends JPanel {
         detachedFile = currentFile;
         currentFile = null;
         currentPack = null;
-        if (!(surface instanceof RenderCanvas)) {
+        if (surface instanceof ChromiumSurface chromium && chromium.park()) {
+            parking.park();
+        } else if (!(surface instanceof RenderCanvas)) {
             install(cpuSurface());
         }
         setPaused(false);

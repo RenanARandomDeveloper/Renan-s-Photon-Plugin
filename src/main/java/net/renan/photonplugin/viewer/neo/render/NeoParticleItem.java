@@ -7,6 +7,7 @@ import net.renan.photonplugin.viewer.common.model.IMaterial;
 import net.renan.photonplugin.viewer.common.model.RenderSettings;
 import net.renan.photonplugin.viewer.common.model.UvRect;
 import net.renan.photonplugin.viewer.common.render.Java2DFxRenderer;
+import net.renan.photonplugin.viewer.common.render.Pen;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.common.render.ground.GroundExtent;
@@ -14,8 +15,6 @@ import net.renan.photonplugin.viewer.common.render.texture.TintedTexture;
 import net.renan.photonplugin.viewer.neo.model.setting.ParticleRendererSetting.FacingDirection;
 import net.renan.photonplugin.viewer.neo.model.setting.ParticleRendererSetting.FacingMode;
 import net.renan.photonplugin.viewer.neo.model.setting.ParticleRendererSetting.RenderMode;
-
-import java.awt.*;
 
 public record NeoParticleItem(Vec3 position, Vec3 velocity, Vec3 size, Vec3 rotationRad, int color, int blockLight,
                               int skyLight, UvRect uv, IMaterial material, BlendMode blendMode,
@@ -100,7 +99,7 @@ public record NeoParticleItem(Vec3 position, Vec3 velocity, Vec3 size, Vec3 rota
     }
 
     @Override
-    public void draw(Java2DFxRenderer renderer, Graphics2D g2, int width, int height, PreviewCamera camera) {
+    public void draw(Java2DFxRenderer renderer, Pen pen, int width, int height, PreviewCamera camera) {
         NeoParticleItem p = this;
         Vec3 center = new Vec3(p.position());
         float sizeX = p.size().x;
@@ -112,8 +111,8 @@ public record NeoParticleItem(Vec3 position, Vec3 velocity, Vec3 size, Vec3 rota
             return;
         }
         if (p.renderMode() == RenderMode.STRETCHED_BILLBOARD) {
-            // the stretched quad of pre-2.2.12 files, unchanged: size X stretched along the velocity (blocks per tick)
-            // (blocks per tick: the camera's blocks per second come down by 20)
+            // the pre-2.2.12 stretched quad: size X stretched along the velocity, in blocks per tick (so the
+            // camera's blocks per second are divided by 20)
             Vec3 vel = new Vec3(p.velocity());
             if (cameraVelocityScale != 0f && Float.isFinite(cameraVelocityScale)) {
                 vel.sub(new Vec3(camera.velocity()).mul(cameraVelocityScale / 20f));
@@ -203,7 +202,7 @@ public record NeoParticleItem(Vec3 position, Vec3 velocity, Vec3 size, Vec3 rota
                 return;
             }
         }
-        // corner (cx, cy) = centre + cx * X + cy * Y, with the same corner/uv pairing as the ordinary quad
+        // corner (cx, cy) = center + cx * X + cy * Y, with the same corner/uv pairing as the ordinary quad
         Vec3 topLeft = corner(center, ax, ay, -1, 1);
         Vec3 topRight = corner(center, ax, ay, 1, 1);
         Vec3 bottomRight = corner(center, ax, ay, 1, -1);

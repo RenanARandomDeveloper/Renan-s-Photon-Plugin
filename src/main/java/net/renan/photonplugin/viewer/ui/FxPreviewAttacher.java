@@ -28,6 +28,12 @@ public final class FxPreviewAttacher {
     private FxPreviewAttacher() {
     }
 
+    // Starts finding out whether Chromium works here, so the first viewer already knows (see PreviewBackend.warmUp).
+    // window: MCreator's window, where the check's page runs. Call on the event thread.
+    public static void warmUpBackend(Window window) {
+        PreviewBackend.warmUp(window);
+    }
+
     public static JSplitPane attach(Component browser, Supplier<List<File>> selectedFiles,
                                     Supplier<List<File>> assetRoots) {
         return attach(browser, selectedFiles, assetRoots, PreviewMode.NEOFORGE);

@@ -10,12 +10,14 @@ import java.util.List;
 
 public final class SceneLighting {
     public static final int MAX_LIGHTS = 96;
-    private static final float VOLUME_SCALE = 0.03f;
-    private static final float FOG_SCALE = 0.1f;
-    private static final float FORWARD_SCATTERING = 0.3f;
-    private static final int VOLUME_PIECES = 4;
-    private static final int FOG_STEPS = 16;
-    private static final float GROUND_ALBEDO = 0.7f;
+    // The constants of the evaluation are public because the GPU evaluates the same lighting (GpuRasterizer sends them
+    // to the page, whose shaders must not carry numbers of their own).
+    public static final float VOLUME_SCALE = 0.03f;
+    public static final float FOG_SCALE = 0.1f;
+    public static final float FORWARD_SCATTERING = 0.3f;
+    public static final int VOLUME_PIECES = 4;
+    public static final int FOG_STEPS = 16;
+    public static final float GROUND_ALBEDO = 0.7f;
 
     private final List<Light> lights;
     private final List<Light> volumetric = new ArrayList<>();
@@ -158,12 +160,38 @@ public final class SceneLighting {
         return new float[]{lo, hi};
     }
 
+    // Size in pixels of a cell of the ground glow's grid, and of the haze's: coarser for larger frames, so that the
+    // grid stays at about 16000 and 9000 cells.
+    public static int groundStep(int width, int height) {
+        return Math.max(6, (int) Math.ceil(Math.sqrt((double) width * height / 16000.0)));
+    }
+
+    public static int hazeStep(int width, int height) {
+        return Math.max(8, (int) Math.ceil(Math.sqrt((double) width * height / 9000.0)));
+    }
+
     public boolean isEmpty() {
         return lights.isEmpty() && fogs.isEmpty();
     }
 
     public boolean hasLights() {
         return !lights.isEmpty();
+    }
+
+    // Whether there is anything for haze to draw: fog, or a light with volumetric scattering.
+    public boolean hasHaze() {
+        return !volumetric.isEmpty() || !fogs.isEmpty();
+    }
+
+    public boolean hasFogs() {
+        return !fogs.isEmpty();
+    }
+
+    // The fogs from the nearest to the farthest from position, the order in which they are crossed.
+    public List<Fog> fogsNear(Vec3 position) {
+        List<Fog> ordered = new ArrayList<>(fogs);
+        ordered.sort(Comparator.comparingDouble(f -> distanceSq(f.center, position)));
+        return ordered;
     }
 
     public List<Light> lights() {
@@ -227,7 +255,7 @@ public final class SceneLighting {
         Vec3 right = camera.right();
         Vec3 up = camera.up();
         float focal = camera.focalLength();
-        int step = Math.max(6, (int) Math.ceil(Math.sqrt((double) width * height / 16000.0)));
+        int step = groundStep(width, height);
         int gw = (width + step - 1) / step;
         int gh = (height + step - 1) / step;
         int[] pixels = new int[gw * gh];
@@ -295,7 +323,7 @@ public final class SceneLighting {
     // Fog and volumetric light, also on a low-resolution grid computed in parallel: transmittance (how much of the
     // background still shows) and the summed scattered light. Returns null with no volumetric light and no fog.
     public Haze haze(int width, int height, PreviewCamera camera) {
-        if (volumetric.isEmpty() && fogs.isEmpty()) {
+        if (!hasHaze()) {
             return null;
         }
         Vec3 cam = camera.position();
@@ -303,13 +331,12 @@ public final class SceneLighting {
         Vec3 right = camera.right();
         Vec3 up = camera.up();
         float focal = camera.focalLength();
-        int step = Math.max(8, (int) Math.ceil(Math.sqrt((double) width * height / 9000.0)));
+        int step = hazeStep(width, height);
         int gw = (width + step - 1) / step;
         int gh = (height + step - 1) / step;
         int[] hazePixels = new int[gw * gh];
         int[] transPixels = new int[gw * gh];
-        List<Fog> orderedFogs = new ArrayList<>(fogs);
-        orderedFogs.sort(Comparator.comparingDouble(f -> distanceSq(f.center, cam)));
+        List<Fog> orderedFogs = fogsNear(cam);
         final int fStep = step;
         java.util.stream.IntStream.range(0, gh).parallel().forEach(gy -> {
             float[] sum = new float[3];
@@ -592,19 +619,19 @@ public final class SceneLighting {
     }
 
     public static final class Fog {
-        final boolean sphere;
-        final Vec3 center;
-        final Mat4 worldToLocal;
-        final Vec3 size;
-        final Vec3 drift;
-        final float density;
-        final float edgeFalloff;
-        final float absorption;
-        final float[] color;
-        final float[] emission;
-        final float noise;
-        final float noiseScale;
-        final float boundRadius;
+        public final boolean sphere;
+        public final Vec3 center;
+        public final Mat4 worldToLocal;
+        public final Vec3 size;
+        public final Vec3 drift;
+        public final float density;
+        public final float edgeFalloff;
+        public final float absorption;
+        public final float[] color;
+        public final float[] emission;
+        public final float noise;
+        public final float noiseScale;
+        public final float boundRadius;
 
         private Fog(boolean sphere, Vec3 center, Mat4 worldToLocal, Vec3 size, Vec3 drift, float density,
                     float edgeFalloff, float absorption, float[] color, float[] emission, float noise,

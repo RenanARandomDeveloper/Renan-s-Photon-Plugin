@@ -10,6 +10,7 @@ import net.renan.photonplugin.viewer.common.render.texture.TintedTexture;
 
 import java.awt.*;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,12 +57,6 @@ public final class Java2DFxRenderer {
         this.rasterizer = rasterizer;
     }
 
-    private static PassKey passKeyOf(RenderItem item) {
-        RenderSettings rs = item.renderSettings();
-        return new PassKey(rs.translucent(), rs.orderInLayer(), rs.vertexSorting(), item.passKind(), item.material(),
-                item.blendMode());
-    }
-
     private static boolean isReasonableExtent(PreviewCamera.Projected p0, PreviewCamera.Projected p1, PreviewCamera.Projected p2) {
         float minX = Math.min(p0.x(), Math.min(p1.x(), p2.x()));
         float maxX = Math.max(p0.x(), Math.max(p1.x(), p2.x()));
@@ -90,7 +85,7 @@ public final class Java2DFxRenderer {
         return settings == null ? null : settings.portal();
     }
 
-    private void drawGroundLine(Graphics2D g2, Vec3 a, Vec3 b, Vec3 eye, Vec3 forward) {
+    private void drawGroundLine(Pen pen, Vec3 a, Vec3 b, Vec3 eye, Vec3 forward) {
         float da = new Vec3(a).sub(eye).dot(forward);
         float db = new Vec3(b).sub(eye).dot(forward);
         float near = PreviewCamera.NEAR_PLANE * 2f;
@@ -109,7 +104,8 @@ public final class Java2DFxRenderer {
         PreviewCamera.Projected p1 = camera.project(from, width, height);
         PreviewCamera.Projected p2 = camera.project(to, width, height);
         if (p1 != null && p2 != null) {
-            g2.drawLine(Math.round(p1.x()), Math.round(p1.y()), Math.round(p2.x()), Math.round(p2.y()));
+            pen.stroke(new Line2D.Float(Math.round(p1.x()), Math.round(p1.y()), Math.round(p2.x()), Math.round(p2.y())),
+                    GRID_LINE.getRGB(), 1f, 1f);
         }
     }
 
@@ -122,7 +118,8 @@ public final class Java2DFxRenderer {
         this.height = height;
         this.camera = camera;
         try {
-            renderFrame(rasterizer.begin(width, height), raw);
+            rasterizer.begin(width, height, BACKGROUND.getRGB() & 0xFFFFFF);
+            renderFrame(raw);
             rasterizer.present(out);
         } finally {
             lighting = null;
@@ -130,16 +127,12 @@ public final class Java2DFxRenderer {
         }
     }
 
-    // Order of a frame: backdrop, ground grid and light glow on the ground; normal items by pass; haze on top; and last
-    // the gizmos (overlay items), from farthest to nearest.
-    // A frame is drawn in this order: ground and its light glow, the effect (portals first), haze, and the gizmos on
-    // top.
-    private void renderFrame(Graphics2D backdrop, List<RenderItem> raw) {
-        backdrop.setColor(BACKGROUND);
-        backdrop.fillRect(0, 0, width, height);
+    // Frame order: backdrop, ground grid and light glow; the effect (portals first, then items by pass); haze; and
+    // last the gizmos (overlay items), from farthest to nearest.
+    private void renderFrame(List<RenderItem> raw) {
         adaptGround(raw);
-        drawGroundGrid(backdrop);
-        if (lighting != null && lighting.hasLights()) {
+        drawGroundGrid(rasterizer.backdropPen());
+        if (lighting != null && lighting.hasLights() && !rasterizer.lightGround(lighting, camera)) {
             SceneLighting.Glow ground = lighting.ground(width, height, camera, BACKGROUND.getRGB());
             if (ground != null) {
                 rasterizer.add(ground);
@@ -169,7 +162,7 @@ public final class Java2DFxRenderer {
             drawItem(item);
         }
 
-        if (lighting != null) {
+        if (lighting != null && !rasterizer.lightHaze(lighting, camera)) {
             SceneLighting.Haze haze = lighting.haze(width, height, camera);
             if (haze != null) {
                 rasterizer.haze(haze);
@@ -178,7 +171,7 @@ public final class Java2DFxRenderer {
 
         gizmos.sort(Java2DFxRenderer::compareDepthDescending);
         for (RenderItem gizmo : gizmos) {
-            gizmo.draw(this, rasterizer.overlay(), width, height, camera);
+            gizmo.draw(this, rasterizer.overlayPen(), width, height, camera);
         }
     }
 
@@ -187,7 +180,7 @@ public final class Java2DFxRenderer {
             case RenderItem.RibbonSegmentItem r -> drawRibbonSegment(r);
             case RenderItem.MeshTriangleItem t -> drawMeshTriangle(t);
             case RenderItem.QuadItem q -> drawQuad(q);
-            default -> item.draw(this, item.drawsThroughRenderer() ? null : rasterizer.overlay(), width, height,
+            default -> item.draw(this, item.drawsThroughRenderer() ? null : rasterizer.overlayPen(), width, height,
                     camera);
         }
     }
@@ -518,9 +511,7 @@ public final class Java2DFxRenderer {
         groundHalf = (float) Math.ceil(needed / step - 1e-4) * step;
     }
 
-    private void drawGroundGrid(Graphics2D g2) {
-        g2.setColor(GRID_LINE);
-        g2.setStroke(new BasicStroke(1f));
+    private void drawGroundGrid(Pen pen) {
         float half = groundHalf;
         float step = groundStep;
         Vec3 eye = camera.position();
@@ -528,13 +519,9 @@ public final class Java2DFxRenderer {
         int cells = Math.round(half / step);
         for (int i = -cells; i <= cells; i++) {
             float at = i * step;
-            drawGroundLine(g2, new Vec3(at, 0, -half), new Vec3(at, 0, half), eye, forward);
-            drawGroundLine(g2, new Vec3(-half, 0, at), new Vec3(half, 0, at), eye, forward);
+            drawGroundLine(pen, new Vec3(at, 0, -half), new Vec3(at, 0, half), eye, forward);
+            drawGroundLine(pen, new Vec3(-half, 0, at), new Vec3(half, 0, at), eye, forward);
         }
-    }
-
-    private record PassKey(boolean translucent, int orderInLayer, RenderSettings.VertexSorting sorting, String kind,
-                           IMaterial material, BlendMode blendMode) {
     }
 
     private record ClipVertex(Vec3 pos, float u, float v) {

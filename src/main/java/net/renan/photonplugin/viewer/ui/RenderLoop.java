@@ -217,6 +217,8 @@ public final class RenderLoop {
         private boolean ready;
         private boolean dirty;
         private long lastFrameNanos;
+        // When the last frame was drawn, for the fps readout only; 0 after an idle spell (see drawFrame)
+        private long lastDrawNanos;
         private double smoothedFps;
         private int drawnRevision;
         private int drawnWidth;
@@ -290,6 +292,7 @@ public final class RenderLoop {
             ready = false;
             paused = false;
             lastFrameNanos = 0;
+            lastDrawNanos = 0;
             smoothedFps = 0;
         }
 
@@ -322,7 +325,15 @@ public final class RenderLoop {
         private void drawFrame() {
             int width = surfaceWidth;
             int height = surfaceHeight;
-            if (width <= 0 || height <= 0 || isIdle(width, height) || !rasterizer.wantsFrame()) {
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            if (isIdle(width, height)) {
+                // nothing to draw, so the time until the next frame (a camera move) is not slowness
+                lastDrawNanos = 0;
+                return;
+            }
+            if (!rasterizer.wantsFrame()) {
                 return;
             }
             try {
@@ -339,6 +350,12 @@ public final class RenderLoop {
                 long now = System.nanoTime();
                 float dtSeconds = lastFrameNanos == 0 ? 0f : (now - lastFrameNanos) / 1_000_000_000f;
                 lastFrameNanos = now;
+
+                // Paused, frames are only drawn when something changes, so the gap since the last one is idle time and
+                // not a slow frame: the first frame after it counts as one frame period, the following ones as they are.
+                double fpsDt = lastDrawNanos != 0 ? (now - lastDrawNanos) / 1e9
+                        : paused ? FRAME_PERIOD_NANOS / 1e9 : 0;
+                lastDrawNanos = now;
 
                 long tickMicros = 0;
                 if (!paused && ready) {
@@ -375,10 +392,10 @@ public final class RenderLoop {
                     ready = true;
                     lastFrameNanos = 0;
                     smoothedFps = 0;
-                } else if (dtSeconds > 0f && dtSeconds <= 0.25f) {
+                } else if (fpsDt > 0 && fpsDt <= 0.25) {
                     // exponential moving average (90% of the previous, 10% of the instantaneous), capped at MAX_FPS;
                     // frames with dt outside (0, 0.25 s] do not count
-                    double instantFps = 1.0 / dtSeconds;
+                    double instantFps = 1.0 / fpsDt;
                     smoothedFps = Math.min(smoothedFps <= 0 ? instantFps : smoothedFps * 0.9 + instantFps * 0.1, MAX_FPS);
                 }
                 dirty = false;

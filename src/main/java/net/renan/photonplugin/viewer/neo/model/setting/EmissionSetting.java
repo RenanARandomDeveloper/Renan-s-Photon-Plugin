@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Random;
 import java.util.function.DoubleSupplier;
 
-// Photon's emission: a module toggle, a rate over time, an emission per distance travelled (Density: particles
-// per block, Unity-style; Spacing: blocks between two emissions, the legacy behaviour old files are stamped with) and
+// Photon's emission: a module toggle, a rate over time, an emission per distance traveled (Density: particles
+// per block, Unity-style; Spacing: blocks between two emissions, the legacy behavior old files are stamped with) and
 // bursts at fractional times.
 public final class EmissionSetting {
     // a burst interval below this would never finish a slice
@@ -50,7 +50,7 @@ public final class EmissionSetting {
     public int getEmissionCount(State state, Random random, DoubleSupplier lerp, double t, float ageStart,
                                 float dt, float loopDuration, boolean looping) {
         if (!enable || dt <= 0f) {
-            // a switched-off module also drops what the emitter travelled meanwhile
+            // a switched-off module also drops what the emitter traveled meanwhile
             state.accumulatedDistance = 0;
             return 0;
         }
@@ -93,7 +93,7 @@ public final class EmissionSetting {
             state.accumulatedDistance -= count * distanceValue;
             return count;
         }
-        // Density: the distance travelled this step earns `distanceValue` particles per block; the fraction carries over
+        // Density: the distance traveled this step earns `distanceValue` particles per block; the fraction carries over
         double credit = state.distanceRemainder + state.accumulatedDistance * distanceValue;
         int count = (int) credit;
         state.distanceRemainder = credit - count;

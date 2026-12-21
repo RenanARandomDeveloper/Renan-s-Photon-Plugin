@@ -25,7 +25,7 @@ public final class TrailConfig extends CopyableConfig<TrailConfig> implements Fx
     public boolean lifetimeWindow = true;
 
     public UvMode uvMode = UvMode.STRETCH;
-    // Off: the texture is cropped across the width on the inside of a tight turn so it stays centred on the path
+    // Off: the texture is cropped across the width on the inside of a tight turn so it stays centered on the path
     public boolean squashTextureInTurns;
     public NumberFunction widthOverTrail = NumberFunction.constant(0.2);
     public NumberFunction colorOverTrail = NumberFunction.constant(-1);

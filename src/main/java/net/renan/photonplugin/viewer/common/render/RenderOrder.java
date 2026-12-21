@@ -8,14 +8,10 @@ import net.renan.photonplugin.viewer.common.model.SortGroup;
 
 import java.util.*;
 
-// The draw order of a frame's items, as Photon orders its draw buckets (RenderPassPipeline.compareBuckets).
-// Items with the same pass settings (and the same Sorting Groups, and the same emitter when it sorts by distance) form
-// a bucket; opaque buckets come before translucent ones and each kind is ordered by a tree walk: two buckets compare by
-// the two ancestors just below the deepest Sorting Group they share (a group or the bucket itself). Siblings order by
-// sorting layer, then order in layer, then unsorted before sorted (sort-by-distance buckets and every group), the
-// sorted ones farthest first, and last by when they first appeared. Without Sorting Groups, sorting layers or
-// sort-by-distance, the order is simply order in layer, then first appearance. Inside a bucket the items
-// follow their depth key (farthest key first) when the pass sorts its vertices, otherwise they keep their arrival order.
+// Photon's draw order (RenderPassPipeline.compareBuckets). Items with the same pass settings, Sorting Groups and
+// (when sorting by distance) emitter form a bucket. Opaque buckets come first; siblings in the group tree order by
+// sorting layer, order in layer, unsorted before sorted, farthest first, then first appearance. Inside a bucket,
+// items follow their depth key if the pass sorts vertices, else arrival order.
 public final class RenderOrder {
     private RenderOrder() {
     }

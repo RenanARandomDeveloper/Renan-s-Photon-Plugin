@@ -19,15 +19,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-// Serves the open viewers' PageChannels to their pages, from memory. The page asks http://photonfx/hello for its token
-// (answered only to the page of the viewer the token belongs to) and then, with the token:
+// Serves the open viewers' PageChannels to their pages, from memory. The page asks http://photonfx/hello for its
+// token and then, with it:
 //   <token>/frame?since=N    first frame newer than N, answered when there is one
 //   <token>/state?since=N    what the page should show, answered when it is newer than N
 //   <token>/host/<name>?<args>   a call of the page to Java (PageBridge), args as URL-encoded JSON
 //   <token>/res/<n>          a frame resource
-// It is a scheme handler of Chromium itself, as MCreator serves http://mcreator/: no socket is opened and nothing
-// outside the process can reach it. The token tells the viewers apart and, being unguessable, keeps other Chromium
-// pages in the process from reading their frames.
+// It is a Chromium scheme handler, so no socket is opened. The unguessable token keeps other pages from reading
+// frames.
 public final class PageHost {
     private static final String SCHEME = "http";
     private static final String HOST = "photonfx";
@@ -83,10 +82,14 @@ public final class PageHost {
     private static final class Handler implements CefResourceHandler {
         private final CefBrowser browser;
         private volatile byte[] body = new byte[0];
+        private volatile int length;
         private volatile int status = 404;
         private int offset;
         private PageChannel channel;
-        private Consumer<byte[]> waiting;
+        private Object waiting;
+        // The frame the body is read from: referenced until it has been read out (or the request is canceled), so it
+        // is not rewritten for a later frame meanwhile.
+        private FrameBuffer held;
 
         Handler(CefBrowser browser) {
             this.browser = browser;
@@ -113,12 +116,14 @@ public final class PageHost {
             try {
                 if (what.startsWith(FRAME)) {
                     long since = Long.parseLong(what.substring(FRAME.length()));
-                    waiting = frame -> answer(frame == null ? 204 : 200, frame, callback);
-                    channel.await(since, waiting);
+                    Consumer<FrameBuffer> ready = frame -> answerFrame(frame, callback);
+                    waiting = ready;
+                    channel.await(since, ready);
                 } else if (what.startsWith(STATE)) {
                     long since = Long.parseLong(what.substring(STATE.length()));
-                    waiting = state -> answer(state == null ? 204 : 200, state, callback);
-                    channel.awaitState(since, waiting);
+                    Consumer<byte[]> ready = state -> answer(state == null ? 204 : 200, state, callback);
+                    waiting = ready;
+                    channel.awaitState(since, ready);
                 } else if (what.startsWith(CALL)) {
                     int query = what.indexOf('?');
                     String method = what.substring(CALL.length(), query < 0 ? what.length() : query);
@@ -137,8 +142,35 @@ public final class PageHost {
 
         private void answer(int status, byte[] body, CefCallback callback) {
             this.body = body == null ? new byte[0] : body;
+            this.length = this.body.length;
             this.status = status;
             callback.Continue();
+        }
+
+        // Takes over the reference the channel handed out.
+        private void answerFrame(FrameBuffer frame, CefCallback callback) {
+            if (frame == null) {
+                answer(204, null, callback);
+                return;
+            }
+            synchronized (this) {
+                held = frame;
+            }
+            body = frame.array();
+            length = frame.length();
+            status = 200;
+            callback.Continue();
+        }
+
+        private void releaseFrame() {
+            FrameBuffer frame;
+            synchronized (this) {
+                frame = held;
+                held = null;
+            }
+            if (frame != null) {
+                frame.release();
+            }
         }
 
         @Override
@@ -147,17 +179,21 @@ public final class PageHost {
             response.setStatus(status);
             response.setHeaderByName("Access-Control-Allow-Origin", "*", true);
             response.setHeaderByName("Cache-Control", "no-store", true);
-            responseLength.set(body.length);
+            responseLength.set(length);
         }
 
         @Override
         public boolean readResponse(byte[] dataOut, int bytesToRead, IntRef bytesRead, CefCallback callback) {
-            int n = Math.min(bytesToRead, body.length - offset);
+            int n = Math.min(bytesToRead, length - offset);
             if (n <= 0) {
+                releaseFrame();
                 return false;
             }
             System.arraycopy(body, offset, dataOut, 0, n);
             offset += n;
+            if (offset >= length) {
+                releaseFrame();
+            }
             bytesRead.set(n);
             return true;
         }
@@ -182,6 +218,7 @@ public final class PageHost {
             if (channel != null && waiting != null) {
                 channel.cancel(waiting);
             }
+            releaseFrame();
         }
     }
 }

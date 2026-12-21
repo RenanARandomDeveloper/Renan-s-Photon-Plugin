@@ -23,10 +23,9 @@ public final class PerlinNoise {
             215, 61, 156, 180};
     private static final double DEFAULT_SIZE = 35;
     private static final int[] P = new int[512];
-    // Classic gradient +-u +- v (u, v among x, y, z of the corner) in two accesses to operands, which holds {x, -x,
-    // x-1, -(x-1), y, ..., z, ...}: row = corner (bit 0: x-1, bit 1: y-1, bit 2: z-1), column = hash & 15. Same
-    // operands and the same single sum as the branching version, so the result is bit-for-bit identical, without the
-    // branch mispredictions.
+    // Classic gradient +-u +- v (u, v among x, y, z of the corner) read with two lookups into operands, which holds
+    // {x, -x, x-1, -(x-1), y, ..., z, ...}: row = corner (bit 0: x-1, bit 1: y-1, bit 2: z-1), column = hash & 15.
+    // No branches, so no mispredictions.
     private static final byte[] U_INDEX = new byte[8 * 16];
     private static final byte[] V_INDEX = new byte[8 * 16];
 
@@ -85,8 +84,7 @@ public final class PerlinNoise {
         return octaves(x, 0f, 0f, scalable(x));
     }
 
-    // Sum of the octaves of size 35, 17.5, ... (down to 1), as in the original: each one is smoothNoise(v / size) *
-    // size.
+    // Sum of the octaves of size 35, 17.5, ... (down to 1): each one is smoothNoise(v / size) * size.
     private double octaves(double x, double y, double z, boolean scalable) {
         double value = 0.0;
         double size = DEFAULT_SIZE;

@@ -9,7 +9,11 @@ import java.util.*;
 
 public final class TintCache {
     public static final float LIT_STEPS = 6f;
-    private static final int MAX_ENTRIES = 1024;
+    // Every distinct (texture, color, brightness, light) on screen in one frame needs a tint, and a tint that is
+    // evicted is made again with a new identity (which the Chromium page then receives again). So the capacity has to
+    // cover a heavy frame: 3/4 of the page's 8192 tint slots (TintStore.SLOTS), leaving room for the tints a frame
+    // still on its way to the page names. Memory is only spent by scenes that need it (a tint is about 4 KB).
+    public static final int MAX_ENTRIES = 6144;
 
     private final Map<Key, Tint> tints = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -163,7 +167,7 @@ public final class TintCache {
         }
 
         // The same texture as only the alpha it draws, for a portal mask: every kept texel is white with that tinted
-        // alpha, so what the rasterizer premultiplies is the alpha itself in all three colour channels and max-blending
+        // alpha, so what the rasterizer premultiplies is the alpha itself in all three color channels and max-blending
         // leaves in each pixel the most alpha any fragment drew there. Made once per tint.
         public Tint coverage() {
             Tint made = coverage;

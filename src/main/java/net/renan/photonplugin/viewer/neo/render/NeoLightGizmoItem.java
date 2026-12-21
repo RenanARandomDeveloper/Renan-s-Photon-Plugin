@@ -3,17 +3,19 @@ package net.renan.photonplugin.viewer.neo.render;
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.common.model.RenderSettings;
 import net.renan.photonplugin.viewer.common.render.Java2DFxRenderer;
+import net.renan.photonplugin.viewer.common.render.Pen;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.common.render.ground.GroundExtent;
 
-import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 
 public record NeoLightGizmoItem(Vec3 position, Vec3 axis, float range, boolean spot, float outerAngleDeg, int rgb,
                                 float depthKey) implements RenderItem {
     private static final int RING_SEGMENTS = 24;
+    private static final float RANGE_OPACITY = 0.6f;
+    private static final float RANGE_WIDTH = 1.2f;
 
     @Override
     public RenderSettings renderSettings() {
@@ -36,18 +38,14 @@ public record NeoLightGizmoItem(Vec3 position, Vec3 axis, float range, boolean s
     }
 
     @Override
-    public void draw(Java2DFxRenderer renderer, Graphics2D g2, int width, int height, PreviewCamera camera) {
+    public void draw(Java2DFxRenderer renderer, Pen pen, int width, int height, PreviewCamera camera) {
         PreviewCamera.Projected center = camera.project(position, width, height);
         if (center == null) {
             return;
         }
-        Color color = new Color(rgb);
-        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.6f));
-        g2.setColor(color);
-        g2.setStroke(new BasicStroke(1.2f));
         if (!spot) {
             float r = range * center.scale();
-            g2.draw(new Ellipse2D.Float(center.x() - r, center.y() - r, r * 2, r * 2));
+            pen.stroke(new Ellipse2D.Float(center.x() - r, center.y() - r, r * 2, r * 2), rgb, RANGE_OPACITY, RANGE_WIDTH);
         } else {
             Vec3 a = axis.lengthSquared() > 1e-10f ? new Vec3(axis).normalize() : new Vec3(0, -1, 0);
             Vec3 helper = Math.abs(a.y) > 0.9f ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
@@ -64,10 +62,10 @@ public record NeoLightGizmoItem(Vec3 position, Vec3 axis, float range, boolean s
                         .add(new Vec3(v).mul((float) Math.sin(ang) * ringRadius));
                 PreviewCamera.Projected pp = camera.project(p, width, height);
                 if (prev != null && pp != null) {
-                    g2.draw(new Line2D.Float(prev.x(), prev.y(), pp.x(), pp.y()));
+                    pen.stroke(new Line2D.Float(prev.x(), prev.y(), pp.x(), pp.y()), rgb, RANGE_OPACITY, RANGE_WIDTH);
                 }
                 if (i % (RING_SEGMENTS / 4) == 0 && pp != null && i < RING_SEGMENTS) {
-                    g2.draw(new Line2D.Float(center.x(), center.y(), pp.x(), pp.y()));
+                    pen.stroke(new Line2D.Float(center.x(), center.y(), pp.x(), pp.y()), rgb, RANGE_OPACITY, RANGE_WIDTH);
                 }
                 prev = pp;
                 if (first == null) {
@@ -75,11 +73,8 @@ public record NeoLightGizmoItem(Vec3 position, Vec3 axis, float range, boolean s
                 }
             }
         }
-        g2.setComposite(AlphaComposite.SrcOver);
-        g2.setColor(color);
-        g2.fill(new Ellipse2D.Float(center.x() - 3, center.y() - 3, 6, 6));
-        g2.setColor(Color.WHITE);
-        g2.setStroke(new BasicStroke(1f));
-        g2.draw(new Ellipse2D.Float(center.x() - 3, center.y() - 3, 6, 6));
+        Ellipse2D dot = new Ellipse2D.Float(center.x() - 3, center.y() - 3, 6, 6);
+        pen.fill(dot, rgb, 1f);
+        pen.stroke(dot, 0xFFFFFF, 1f, 1f);
     }
 }

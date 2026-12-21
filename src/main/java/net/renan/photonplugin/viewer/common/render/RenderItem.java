@@ -7,8 +7,6 @@ import net.renan.photonplugin.viewer.common.model.RenderSettings;
 import net.renan.photonplugin.viewer.common.model.UvRect;
 import net.renan.photonplugin.viewer.common.render.ground.GroundExtent;
 
-import java.awt.*;
-
 public interface RenderItem {
     float depthKey();
 
@@ -30,12 +28,12 @@ public interface RenderItem {
         return false;
     }
 
-    // An item that draws itself but through the renderer's own rasterizer: it gets no overlay graphics to draw on.
+    // An item that draws itself but through the renderer's own rasterizer: it gets no overlay pen to draw with.
     default boolean drawsThroughRenderer() {
         return false;
     }
 
-    default void draw(Java2DFxRenderer renderer, Graphics2D g2, int width, int height, PreviewCamera camera) {
+    default void draw(Java2DFxRenderer renderer, Pen pen, int width, int height, PreviewCamera camera) {
         throw new UnsupportedOperationException(getClass().getName() + " must implement draw()");
     }
 
@@ -43,11 +41,9 @@ public interface RenderItem {
     default void measure(GroundExtent extent) {
     }
 
-    /**
-     * How far each side of a ribbon segment's two ends reaches (0..1 of its half width; {@code plus} is the side the
-     * bitangent points to), so the inside of a tight turn does not fold over. {@code cropV} crops the cross-ribbon
-     * texture coordinate with the side, keeping the texture centred on the path instead of squashing it.
-     */
+    // How far each side of a ribbon segment's two ends reaches (0..1 of its half width; plus is the side the
+    // bitangent points to), so the inside of a tight turn does not fold over. cropV crops the cross-ribbon
+    // texture coordinate with the side, keeping the texture centered on the path instead of squashing it.
     record RibbonCut(float plusA, float minusA, float plusB, float minusB, boolean cropV) {
     }
 

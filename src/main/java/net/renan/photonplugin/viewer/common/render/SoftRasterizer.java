@@ -31,7 +31,7 @@ public final class SoftRasterizer implements Rasterizer {
     private static final Composite ADD = new FastComposite(FastComposite.Mode.ADD);
     private static final Composite MULTIPLY = new FastComposite(FastComposite.Mode.MULTIPLY);
     private static final Composite SOFT_ADD = new FastComposite(FastComposite.Mode.SOFT_ADD);
-    // Portal coverage: the most alpha any mask fragment draws, kept by max-blending the alpha as grey into a cleared frame
+    // Portal coverage: the most alpha any mask fragment draws, kept by max-blending the alpha as gray into a cleared frame
     private static final BlendMode COVERAGE = new BlendMode(true, BlendMode.Factor.ONE, BlendMode.Factor.ONE,
             BlendMode.Factor.ONE, BlendMode.Factor.ONE, BlendMode.Equation.MAX);
     private static final int PORTAL_SLOTS = 9;
@@ -47,6 +47,7 @@ public final class SoftRasterizer implements Rasterizer {
     private BufferedImage frame;
     private int[] pixels;
     private Graphics2D g2;
+    private Pen pen;
     private float[] clipped;
     private int width;
     private int height;
@@ -56,7 +57,6 @@ public final class SoftRasterizer implements Rasterizer {
     private float portalCutoff;
     private boolean portalInside;
     private int[] portalBackup;
-    private Graphics2D discard;
 
     private static int defaultRasterWorkers() {
         int configured = Integer.getInteger(RASTER_WORKERS_PROPERTY, -1);
@@ -78,7 +78,7 @@ public final class SoftRasterizer implements Rasterizer {
     }
 
     @Override
-    public Graphics2D begin(int width, int height) {
+    public void begin(int width, int height, int background) {
         abandon();
         if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
             frame = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
@@ -88,7 +88,14 @@ public final class SoftRasterizer implements Rasterizer {
         this.height = height;
         g2 = frame.createGraphics();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        return g2;
+        g2.setColor(new Color(background));
+        g2.fillRect(0, 0, width, height);
+        pen = new Java2DPen(g2);
+    }
+
+    @Override
+    public Pen backdropPen() {
+        return pen;
     }
 
     @Override
@@ -141,16 +148,13 @@ public final class SoftRasterizer implements Rasterizer {
     }
 
     @Override
-    public Graphics2D overlay() {
+    public Pen overlayPen() {
         if (portal == Portal.MASK) {
             // whatever a mask draws through Java2D has no coverage to give: it goes nowhere
-            if (discard == null) {
-                discard = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics();
-            }
-            return discard;
+            return Pen.NONE;
         }
         flush();
-        return g2;
+        return pen;
     }
 
     @Override
@@ -248,6 +252,7 @@ public final class SoftRasterizer implements Rasterizer {
         flush();
         g2.dispose();
         g2 = null;
+        pen = null;
         out.drawImage(frame, 0, 0, null);
     }
 
@@ -260,6 +265,7 @@ public final class SoftRasterizer implements Rasterizer {
         if (g2 != null) {
             g2.dispose();
             g2 = null;
+            pen = null;
         }
     }
 

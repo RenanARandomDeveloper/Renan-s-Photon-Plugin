@@ -4,12 +4,12 @@ import net.renan.photonplugin.viewer.common.math.Mat4;
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.common.model.RenderSettings;
 import net.renan.photonplugin.viewer.common.render.Java2DFxRenderer;
+import net.renan.photonplugin.viewer.common.render.Pen;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.common.render.ground.GroundExtent;
 import net.renan.photonplugin.viewer.neo.model.object.ColliderConfig;
 
-import java.awt.*;
 import java.awt.geom.Line2D;
 import java.util.ArrayList;
 import java.util.List;
@@ -68,18 +68,15 @@ public record NeoColliderGizmoItem(Mat4 localToWorld, ColliderConfig.Shape shape
     }
 
     @Override
-    public void draw(Java2DFxRenderer renderer, Graphics2D g2, int width, int height, PreviewCamera camera) {
-        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.8f));
-        g2.setColor(new Color(trigger ? TRIGGER : SOLID));
-        g2.setStroke(new BasicStroke(1.4f));
+    public void draw(Java2DFxRenderer renderer, Pen pen, int width, int height, PreviewCamera camera) {
+        int rgb = trigger ? TRIGGER : SOLID;
         for (Vec3[] line : lines()) {
             PreviewCamera.Projected a = camera.project(line[0], width, height);
             PreviewCamera.Projected b = camera.project(line[1], width, height);
             if (a != null && b != null) {
-                g2.draw(new Line2D.Float(a.x(), a.y(), b.x(), b.y()));
+                pen.stroke(new Line2D.Float(a.x(), a.y(), b.x(), b.y()), rgb, 0.8f, 1.4f);
             }
         }
-        g2.setComposite(AlphaComposite.SrcOver);
     }
 
     private Vec3[][] lines() {

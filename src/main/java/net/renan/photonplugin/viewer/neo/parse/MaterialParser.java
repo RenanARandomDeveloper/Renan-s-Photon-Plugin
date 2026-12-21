@@ -166,9 +166,9 @@ public final class MaterialParser {
                 unsupported.add(module);
             }
         }
-        // Photon colour links: a tint linked to the particle colour (VERTEX_COLOR) takes over the vertex-colour
-        // mode (the particle colour is then applied by the link, as a plain multiply), and REPLACE makes it the tint
-        // itself, i.e. the material's own tint colour is dropped. A custom-data stream, the back/emission links and
+        // Photon color links: a tint linked to the particle color (VERTEX_COLOR) takes over the vertex-color
+        // mode (the particle color is then applied by the link, as a plain multiply), and REPLACE makes it the tint
+        // itself, i.e. the material's own tint color is dropped. A custom-data stream, the back/emission links and
         // the number links (additive, alpha clip, alpha sharpen) read per-particle data a baked texture can't carry.
         NbtTag.CompoundTag colorLink = d.getCompound("colorLink");
         String linkSource = colorLink.getString("source", "NONE");

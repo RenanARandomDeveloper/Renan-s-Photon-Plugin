@@ -61,10 +61,6 @@ public record PreviewMotion(Mode mode, Target target, float radius, float period
         return mode != Mode.NONE && radius > 0f;
     }
 
-    public PreviewMotion movingBeamEnds() {
-        return new PreviewMotion(mode, Target.BEAM_ENDS, radius, periodSeconds);
-    }
-
     // Where the path is after `ticks` of effect time, relative to the authored position: a circle of `radius` on the
     // ground plane, a figure eight of half-width `radius`,
     // or a line of half-length `radius` along X. At time 0 the circle is at (radius, 0, 0).

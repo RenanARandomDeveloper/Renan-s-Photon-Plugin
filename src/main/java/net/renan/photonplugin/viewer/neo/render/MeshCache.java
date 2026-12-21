@@ -232,7 +232,7 @@ public final class MeshCache implements Function<ModelSource, ObjMesh>, ShapeIma
                 return ObjMesh.EMPTY;
             }
             ModelSource inner = FxNbtParser.parseModelSource(root.getCompound("data"));
-            // inside a library the animated mesh was never supported: it stays empty, it does not become a bind pose
+            // an animated mesh is not supported inside a library: it stays empty instead of becoming a bind pose
             return inner instanceof ModelSource.AnimatedGltf ? ObjMesh.EMPTY : get(inner, depth + 1);
         } catch (Exception e) {
             diagnostics.warn("FX viewer: failed to read mesh resource \"" + sourceDescription + "\": "

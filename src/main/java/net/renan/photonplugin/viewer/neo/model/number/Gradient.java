@@ -188,7 +188,7 @@ public final class Gradient {
     }
 
     // How the gradient is evaluated between its keys (Photon GradientMode, after Unity's): linear, stepped, or
-    // colour mixed in Oklab (alpha stays linear)
+    // color mixed in Oklab (alpha stays linear)
     public enum Mode {
         BLEND, FIXED, PERCEPTUAL;
 

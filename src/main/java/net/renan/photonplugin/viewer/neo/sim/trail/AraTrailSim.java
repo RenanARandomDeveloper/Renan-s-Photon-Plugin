@@ -106,6 +106,176 @@ public final class AraTrailSim {
         return Math.max(0, Math.min(255, v));
     }
 
+    // Distance between two points of the trail.
+    private static float distance(Vec3 a, Vec3 b) {
+        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static float distanceSquared(Vec3 a, Vec3 b) {
+        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static int withAlphaScaled(int argb, float factor) {
+        if (factor >= 1f) {
+            return argb;
+        }
+        return ColorMath.pack(clampByte(Math.round(ColorMath.alpha(argb) * Math.max(0f, factor))),
+                ColorMath.red(argb), ColorMath.green(argb), ColorMath.blue(argb));
+    }
+
+    // How opaque a point `fromHead` along the trail stays as it nears the Max Length cut.
+    static float lengthFadeAlpha(float fromHead, float maxLength, float fade) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength) || !(fade > 0f)) {
+            return 1;
+        }
+        return clamp01((maxLength - fromHead) / (Math.min(fade, 1f) * maxLength));
+    }
+
+    // The oldest of points start..end a run cut to maxLength needs: the one before the segment the cut falls in, which
+    // the smoothing spline still takes its tangent from. The spline is never shorter than the polyline.
+    static int oldestWithin(List<Point> points, int start, int end, float maxLength) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
+            return start;
+        }
+        float length = 0;
+        for (int j = end - 1; j > start; j--) {
+            length += distance(points.get(j).position, points.get(j + 1).position);
+            if (length > maxLength) {
+                return j - 1;
+            }
+        }
+        return start;
+    }
+
+    // Drops the oldest end of a drawable run (oldest first) so it is at most maxLength long, cutting a new oldest point in
+    // where the limit falls. The run may hold the simulated points themselves: they are never mutated.
+    static void trimToLength(List<Point> trail, float maxLength) {
+        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
+            return;
+        }
+        int size = trail.size();
+        float remaining = maxLength;
+        for (int j = size - 2; j >= 0; j--) {
+            float segment = distance(trail.get(j).position, trail.get(j + 1).position);
+            if (segment > remaining) {
+                float f = remaining / segment;
+                int keepFrom = j + 1;
+                if (f > 1e-6f) {
+                    trail.set(j, Point.lerp(trail.get(j + 1), trail.get(j), f));
+                    keepFrom = j;
+                }
+                trail.subList(0, keepFrom).clear();
+                return;
+            }
+            remaining -= segment;
+        }
+    }
+
+    // Merges neighbors too close to take a direction from, keeping the newer one: a zero-length end segment (the
+    // head drawn back onto the last emitted point, a fully retracted tail) has no tangent and would produce NaN.
+    static void dropCoincident(List<Point> trail) {
+        int size = trail.size();
+        int kept = 0;
+        for (int i = 0; i < size; i++) {
+            if (i < size - 1 && distanceSquared(trail.get(i).position, trail.get(i + 1).position) < EPSILON) {
+                continue;
+            }
+            trail.set(kept++, trail.get(i));
+        }
+        trail.subList(kept, size).clear();
+    }
+
+    // A camera-facing flat ribbon's tangent: the bisector of the two directions as they look on screen. The plain average
+    // leans towards a segment heading at or away from the camera, far enough that the section crosses the other segment.
+    static void facingTangent(Vec3 camera, Vec3 position, Vec3 next, Vec3 prev, Vec3 dest) {
+        float vx = camera.x - position.x, vy = camera.y - position.y, vz = camera.z - position.z;
+        float view = vx * vx + vy * vy + vz * vz;
+        if (!(view > 1e-12f)) {
+            dest.set(next).add(prev).mul(0.5f);
+            return;
+        }
+        float inverseView = 1f / view;
+        float along = (next.x * vx + next.y * vy + next.z * vz) * inverseView;
+        float nx = next.x - vx * along, ny = next.y - vy * along, nz = next.z - vz * along;
+        along = (prev.x * vx + prev.y * vy + prev.z * vz) * inverseView;
+        float px = prev.x - vx * along, py = prev.y - vy * along, pz = prev.z - vz * along;
+        float nextLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        float prevLength = (float) Math.sqrt(px * px + py * py + pz * pz);
+        // a segment heading straight at the camera has no direction on screen: the other one decides
+        if (nextLength < 1e-6f && prevLength < 1e-6f) {
+            dest.set(next).add(prev).mul(0.5f);
+            return;
+        }
+        if (nextLength < 1e-6f) {
+            nx = px;
+            ny = py;
+            nz = pz;
+            nextLength = prevLength;
+        } else if (prevLength < 1e-6f) {
+            px = nx;
+            py = ny;
+            pz = nz;
+            prevLength = nextLength;
+        }
+        float halfNext = 0.5f / nextLength, halfPrev = 0.5f / prevLength;
+        dest.set(nx * halfNext + px * halfPrev, ny * halfNext + py * halfPrev, nz * halfNext + pz * halfPrev);
+        if (dest.lengthSquared() < 1e-8f) {
+            dest.set(vy * pz - vz * py, vz * px - vx * pz, vx * py - vy * px).normalize();
+        }
+    }
+
+    // The direction from the newest point to the point `reach` further along the trail (the far end if it's shorter), as
+    // seen from the camera and pointing the way the walk goes. False when there is none on screen.
+    static boolean headChord(List<Point> trail, boolean newestFirst, float reach, Vec3 camera, Vec3 dest) {
+        int count = trail.size();
+        int head = newestFirst ? count - 1 : 0;
+        int step = newestFirst ? -1 : 1;
+        Vec3 from = trail.get(head).position;
+        dest.set(trail.get(newestFirst ? 0 : count - 1).position);
+        float travelled = 0;
+        for (int j = head; j + step >= 0 && j + step < count; j += step) {
+            Vec3 a = trail.get(j).position;
+            Vec3 b = trail.get(j + step).position;
+            float segment = distance(a, b);
+            if (travelled + segment >= reach) {
+                float f = segment > 0 ? (reach - travelled) / segment : 0;
+                dest.set(a).lerp(b, f);
+                break;
+            }
+            travelled += segment;
+        }
+        dest.sub(from);
+        if (!newestFirst) {
+            dest.negate();
+        }
+        float vx = camera.x - from.x, vy = camera.y - from.y, vz = camera.z - from.z;
+        float view = vx * vx + vy * vy + vz * vz;
+        if (view > 1e-12f) {
+            float along = (dest.x * vx + dest.y * vy + dest.z * vz) / view;
+            dest.add(-vx * along, -vy * along, -vz * along);
+        }
+        if (!(dest.lengthSquared() > 1e-12f)) {
+            return false;
+        }
+        dest.normalize();
+        return true;
+    }
+
+    // Adds a live sample, first cutting the tail exactly where life crossed 0 since the last culled one; returns the
+    // sample if it is culled (dead), else null.
+    private static Point appendAlive(List<Point> result, Point sample, Point culled) {
+        if (sample.life <= 0) {
+            return sample;
+        }
+        if (culled != null) {
+            result.add(Point.lerp(culled, sample, culled.life / (culled.life - sample.life)));
+        }
+        result.add(sample);
+        return null;
+    }
+
     // Born with the physics already settled (Photon's setup()): samples the drivers at the birth pose, runs the warm-up
     // and only then takes the previous position for the velocity estimate. A trail carried by a particle calls this
     // once its suppliers are set, as Photon's gets them in the constructor.
@@ -613,163 +783,6 @@ public final class AraTrailSim {
         return out;
     }
 
-    // Distance between two points of the trail.
-    private static float distance(Vec3 a, Vec3 b) {
-        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-
-    private static float distanceSquared(Vec3 a, Vec3 b) {
-        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        return dx * dx + dy * dy + dz * dz;
-    }
-
-    private static int withAlphaScaled(int argb, float factor) {
-        if (factor >= 1f) {
-            return argb;
-        }
-        return ColorMath.pack(clampByte(Math.round(ColorMath.alpha(argb) * Math.max(0f, factor))),
-                ColorMath.red(argb), ColorMath.green(argb), ColorMath.blue(argb));
-    }
-
-    // How opaque a point `fromHead` along the trail stays as it nears the Max Length cut.
-    static float lengthFadeAlpha(float fromHead, float maxLength, float fade) {
-        if (!(maxLength > 0f) || !Float.isFinite(maxLength) || !(fade > 0f)) {
-            return 1;
-        }
-        return clamp01((maxLength - fromHead) / (Math.min(fade, 1f) * maxLength));
-    }
-
-    // The oldest of points start..end a run cut to maxLength needs: the one before the segment the cut falls in, which
-    // the smoothing spline still takes its tangent from. The spline is never shorter than the polyline.
-    static int oldestWithin(List<Point> points, int start, int end, float maxLength) {
-        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
-            return start;
-        }
-        float length = 0;
-        for (int j = end - 1; j > start; j--) {
-            length += distance(points.get(j).position, points.get(j + 1).position);
-            if (length > maxLength) {
-                return j - 1;
-            }
-        }
-        return start;
-    }
-
-    // Drops the oldest end of a drawable run (oldest first) so it is at most maxLength long, cutting a new oldest point in
-    // where the limit falls. The run may hold the simulated points themselves: they are never mutated.
-    static void trimToLength(List<Point> trail, float maxLength) {
-        if (!(maxLength > 0f) || !Float.isFinite(maxLength)) {
-            return;
-        }
-        int size = trail.size();
-        float remaining = maxLength;
-        for (int j = size - 2; j >= 0; j--) {
-            float segment = distance(trail.get(j).position, trail.get(j + 1).position);
-            if (segment > remaining) {
-                float f = remaining / segment;
-                int keepFrom = j + 1;
-                if (f > 1e-6f) {
-                    trail.set(j, Point.lerp(trail.get(j + 1), trail.get(j), f));
-                    keepFrom = j;
-                }
-                trail.subList(0, keepFrom).clear();
-                return;
-            }
-            remaining -= segment;
-        }
-    }
-
-    // Merges neighbours too close to take a direction from, keeping the newer one: a zero-length end segment (the head
-    // drawn back onto the last emitted point, a fully retracted tail) has no tangent and made NaN.
-    static void dropCoincident(List<Point> trail) {
-        int size = trail.size();
-        int kept = 0;
-        for (int i = 0; i < size; i++) {
-            if (i < size - 1 && distanceSquared(trail.get(i).position, trail.get(i + 1).position) < EPSILON) {
-                continue;
-            }
-            trail.set(kept++, trail.get(i));
-        }
-        trail.subList(kept, size).clear();
-    }
-
-    // A camera-facing flat ribbon's tangent: the bisector of the two directions as they look on screen. The plain average
-    // leans towards a segment heading at or away from the camera, far enough that the section crosses the other segment.
-    static void facingTangent(Vec3 camera, Vec3 position, Vec3 next, Vec3 prev, Vec3 dest) {
-        float vx = camera.x - position.x, vy = camera.y - position.y, vz = camera.z - position.z;
-        float view = vx * vx + vy * vy + vz * vz;
-        if (!(view > 1e-12f)) {
-            dest.set(next).add(prev).mul(0.5f);
-            return;
-        }
-        float inverseView = 1f / view;
-        float along = (next.x * vx + next.y * vy + next.z * vz) * inverseView;
-        float nx = next.x - vx * along, ny = next.y - vy * along, nz = next.z - vz * along;
-        along = (prev.x * vx + prev.y * vy + prev.z * vz) * inverseView;
-        float px = prev.x - vx * along, py = prev.y - vy * along, pz = prev.z - vz * along;
-        float nextLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        float prevLength = (float) Math.sqrt(px * px + py * py + pz * pz);
-        // a segment heading straight at the camera has no direction on screen: the other one decides
-        if (nextLength < 1e-6f && prevLength < 1e-6f) {
-            dest.set(next).add(prev).mul(0.5f);
-            return;
-        }
-        if (nextLength < 1e-6f) {
-            nx = px;
-            ny = py;
-            nz = pz;
-            nextLength = prevLength;
-        } else if (prevLength < 1e-6f) {
-            px = nx;
-            py = ny;
-            pz = nz;
-            prevLength = nextLength;
-        }
-        float halfNext = 0.5f / nextLength, halfPrev = 0.5f / prevLength;
-        dest.set(nx * halfNext + px * halfPrev, ny * halfNext + py * halfPrev, nz * halfNext + pz * halfPrev);
-        if (dest.lengthSquared() < 1e-8f) {
-            dest.set(vy * pz - vz * py, vz * px - vx * pz, vx * py - vy * px).normalize();
-        }
-    }
-
-    // The direction from the newest point to the point `reach` further along the trail (the far end if it's shorter), as
-    // seen from the camera and pointing the way the walk goes. False when there is none on screen.
-    static boolean headChord(List<Point> trail, boolean newestFirst, float reach, Vec3 camera, Vec3 dest) {
-        int count = trail.size();
-        int head = newestFirst ? count - 1 : 0;
-        int step = newestFirst ? -1 : 1;
-        Vec3 from = trail.get(head).position;
-        dest.set(trail.get(newestFirst ? 0 : count - 1).position);
-        float travelled = 0;
-        for (int j = head; j + step >= 0 && j + step < count; j += step) {
-            Vec3 a = trail.get(j).position;
-            Vec3 b = trail.get(j + step).position;
-            float segment = distance(a, b);
-            if (travelled + segment >= reach) {
-                float f = segment > 0 ? (reach - travelled) / segment : 0;
-                dest.set(a).lerp(b, f);
-                break;
-            }
-            travelled += segment;
-        }
-        dest.sub(from);
-        if (!newestFirst) {
-            dest.negate();
-        }
-        float vx = camera.x - from.x, vy = camera.y - from.y, vz = camera.z - from.z;
-        float view = vx * vx + vy * vy + vz * vz;
-        if (view > 1e-12f) {
-            float along = (dest.x * vx + dest.y * vy + dest.z * vz) / view;
-            dest.add(-vx * along, -vy * along, -vz * along);
-        }
-        if (!(dest.lengthSquared() > 1e-12f)) {
-            return false;
-        }
-        dest.normalize();
-        return true;
-    }
-
     // Ribbons ready to draw at the given tick fraction. Like Photon's renderer it ages every point by the fraction of the
     // tick elapsed, carries the points the same distance further when there is physics, retracts the oldest point of an
     // unsmoothed trail toward the next as it dies, and moves the newest point to the head interpolated by partial; all of
@@ -933,19 +946,6 @@ public final class AraTrailSim {
         }
         appendAlive(result, points.get(end), culled);
         return result;
-    }
-
-    // Adds a live sample, first cutting the tail exactly where life crossed 0 since the last culled one; returns the
-    // sample if it is culled (dead), else null.
-    private static Point appendAlive(List<Point> result, Point sample, Point culled) {
-        if (sample.life <= 0) {
-            return sample;
-        }
-        if (culled != null) {
-            result.add(Point.lerp(culled, sample, culled.life / (culled.life - sample.life)));
-        }
-        result.add(sample);
-        return null;
     }
 
     public static final class Point {

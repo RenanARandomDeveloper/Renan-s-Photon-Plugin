@@ -1,8 +1,8 @@
 package net.renan.photonplugin.viewer.neo.model.shape;
 
 // Photon's shape texture mask (ShapeTextureSetting): the spawn point's texture coordinate on the shape reads an
-// image; a pixel under the clip threshold (in the clip channel) cancels the particle, and the pixel colour tints the
-// start colour (colorAffectsParticles / alphaAffectsParticles pick which parts).
+// image; a pixel under the clip threshold (in the clip channel) cancels the particle, and the pixel color tints the
+// start color (colorAffectsParticles / alphaAffectsParticles pick which parts).
 public record ShapeTexture(boolean enable, String texture, ClipChannel clipChannel, float clipThreshold,
                            boolean colorAffectsParticles, boolean alphaAffectsParticles, boolean bilinear,
                            int uvChannel) {
@@ -16,7 +16,7 @@ public record ShapeTexture(boolean enable, String texture, ClipChannel clipChann
         return Math.max(0, Math.min(3, uvChannel));
     }
 
-    // The ARGB multiplied into the particle's start colour, or null when the pixel clips the particle away.
+    // The ARGB multiplied into the particle's start color, or null when the pixel clips the particle away.
     public Integer evaluate(ShapeImage image, float u, float v, boolean wrap) {
         if (!Float.isFinite(u) || !Float.isFinite(v)) {
             return null;

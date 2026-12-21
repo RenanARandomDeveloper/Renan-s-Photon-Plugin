@@ -4,6 +4,7 @@
     function listenToInput(canvas, host) {
         let last = null;
         let dx = 0, dy = 0, panning = false, queued = false;
+        // Drag distances are accumulated and sent at most once per animation frame
         const flush = () => {
             queued = false;
             if (dx !== 0 || dy !== 0) {
@@ -20,6 +21,7 @@
                 return;
             }
             const nowPanning = event.shiftKey || (event.buttons & 2) !== 0;
+            // send what was dragged in the previous mode before switching
             if (nowPanning !== panning) {
                 flush();
                 panning = nowPanning;

@@ -94,9 +94,8 @@ public record CurveSegment(float p0x, float p0y, float c1x, float c1y, float c2x
         return mt2 * mt * p0y + 3 * mt2 * t * c1y + 3 * mt * t2 * c2y + t2 * t * p1y;
     }
 
-    // LDLib2 2.2.48.1's ExplicitCubicBezierCurve2.getY: a handle on its end point's x with a different y is a step; any
-    // other handle position bends the curve (the old evaluator ignored the handles' x, which handles at exactly 1/3 and
-    // 2/3 reproduce, so effects saved before are normalized to that by the data fixer)
+    // LDLib2 2.2.48.1's ExplicitCubicBezierCurve2.getY: a handle on its end point's x with a different y is a step;
+    // any other handle position bends the curve. The data fixer converts older curves to this form.
     public float evaluateYXAware(float t) {
         if (c1x == p0x && c1y != p0y) {
             return c1y > p0y ? p0y : p1y;

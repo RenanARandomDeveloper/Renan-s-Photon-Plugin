@@ -3,18 +3,16 @@
 (() => {
     const decoder = new TextDecoder();
 
+    // A frame is binary sections, then a JSON header and its length (u32, little endian). Offsets in the header count
+    // from the start of the buffer.
     function parseFrame(buffer) {
-        const jsonLength = new DataView(buffer).getUint32(0, true);
-        const frame = JSON.parse(decoder.decode(new Uint8Array(buffer, 4, jsonLength)));
-        const tintBytes = (jsonLength + 3 & ~3) + 4;
-        const dataBytes = tintBytes + frame.tints * 1024;
+        const headerBytes = new DataView(buffer).getUint32(buffer.byteLength - 4, true);
+        const headerAt = buffer.byteLength - 4 - headerBytes;
         return {
-            frame,
-            tints: new Uint8Array(buffer, tintBytes, frame.tints * 1024),
-            binary: new Uint8Array(buffer, dataBytes)
+            frame: JSON.parse(decoder.decode(new Uint8Array(buffer, headerAt, headerBytes))),
+            binary: new Uint8Array(buffer, 0, headerAt)
         };
     }
-
 
     window.PhotonFrameProtocol = Object.freeze({parse: parseFrame});
 })();

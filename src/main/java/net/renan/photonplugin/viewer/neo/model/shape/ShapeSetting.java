@@ -11,7 +11,7 @@ import java.util.Random;
 
 // Photon's ShapeSetting module. enable=false makes every particle spawn at the emitter's origin heading +Y (Unity's
 // disabled shape); alignToDirection turns the sprite to its launch direction; randomDirectionAmount blends the launch
-// direction toward a random one and sphericalDirectionAmount toward "away from the shape's centre" (both 0..1);
+// direction toward a random one and sphericalDirectionAmount toward "away from the shape's center" (both 0..1);
 // randomPositionAmount scatters the spawn point inside a ball of that radius. texture is the texture mask: the
 // spawn point's coordinate on the shape reads an image that cancels particles and tints the ones that stay.
 public record ShapeSetting(EmitterShape shape, NumberFunction3 rotation, NumberFunction3 scale,
@@ -94,7 +94,7 @@ public record ShapeSetting(EmitterShape shape, NumberFunction3 rotation, NumberF
         if (uv != null && uv.hasUv) {
             Integer tint = texture.evaluate(image, uv.u, uv.v, uv.wrap);
             if (tint == null) {
-                // cancelled before the scatter and direction draws, as in Photon
+                // canceled before the scatter and direction draws, as in Photon
                 result.removed = true;
                 return;
             }
@@ -138,21 +138,13 @@ public record ShapeSetting(EmitterShape shape, NumberFunction3 rotation, NumberF
         return shape.meshSourceIfAny();
     }
 
-    /**
-     * What sampling a particle's spawn adds besides the position and velocity.
-     */
+    // What sampling a particle's spawn adds besides the position and velocity.
     public static final class Result {
-        /**
-         * Unit launch direction (emitter-local, before start speed) when alignToDirection applies, else null.
-         */
+        // Unit launch direction (emitter-local, before start speed) when alignToDirection applies, else null.
         public Vec3 alignDirection;
-        /**
-         * The texture mask cancelled this particle: it never spawns (and draws nothing more).
-         */
+        // The texture mask canceled this particle: it never spawns (and draws nothing more).
         public boolean removed;
-        /**
-         * ARGB the particle's start colour is multiplied by (the mask's pixel); opaque white leaves it alone.
-         */
+        // ARGB the particle's start color is multiplied by (the mask's pixel); opaque white leaves it alone.
         public int tintArgb = 0xFFFFFFFF;
 
         void reset() {

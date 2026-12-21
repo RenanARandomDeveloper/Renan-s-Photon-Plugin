@@ -5,7 +5,7 @@ import net.renan.photonplugin.viewer.common.nbt.NbtTag;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
-// The behaviour stamps of Photon's V5 -> V10 data fixers, applied to the immutable tags of an .fx file. Photon 2.2.12
+// The behavior stamps of Photon's V5 -> V10 data fixers, applied to the immutable tags of an .fx file. Photon 2.2.12
 // changed the defaults of several modules; the fixers write the old mode into every effect saved before, so it keeps
 // playing the way it did, while an effect saved by 2.2.12 has no stamp and gets the new default. The runtime reads the
 // stamps; this class only writes them. Not ported: the rewrite of timeline track paths (physics.gravity ->
@@ -226,7 +226,7 @@ final class LegacyStamps {
             next = with(next, "followParent", new NbtTag.ByteTag((byte) 0));
         }
         if (!next.has("inheritMode")) {
-            // the emitter's age was set before emit() reset it, so inheritLifetime never did anything
+            // older Photon's emit() resets the age after it is set, so inheritLifetime has no effect there
             if (next.getBoolean("inheritLifetime", false)) {
                 next = with(next, "inheritLifetime", new NbtTag.ByteTag((byte) 0));
             }
@@ -309,7 +309,7 @@ final class LegacyStamps {
     // ---- legacy bezier segments (LegacyCurves) ------------------------------------------------------------------
 
     // Segments saved before LDLib2 2.2.48.1 were evaluated ignoring the handles' x (which handles at 1/3 and 2/3
-    // reproduce) and a handle on its end point's x was a step whatever its y. The current evaluator honours the handles, so
+    // reproduce) and a handle on its end point's x was a step whatever its y. The current evaluator honors the handles, so
     // the old segments are rewritten to evaluate as they did. Timeline channels are normalized apart (normalizeChannels)
     static NbtTag normalizeCurves(NbtTag node) {
         if (node instanceof NbtTag.CompoundTag compound) {
@@ -409,7 +409,7 @@ final class LegacyStamps {
             return false;
         }
         if (c0x == p0x) {
-            // old: c0y > p0y ? p0y : p1y, so an equal y held the right value
+            // legacy evaluator: c0y > p0y ? p0y : p1y, so an equal y holds the right value
             if (c0y == p0y && (p0y != p1y || c1y != p0y)) {
                 v[3] = below(p0y);
                 return true;
@@ -417,7 +417,7 @@ final class LegacyStamps {
             return false;
         }
         if (c1x == p1x) {
-            // old: c1y > p1y ? p1y : p0y, so an equal y held the left value
+            // legacy evaluator: c1y > p1y ? p1y : p0y, so an equal y holds the left value
             if (c1y == p1y && (p0y != p1y || c0y != p1y)) {
                 v[5] = below(p1y);
                 return true;

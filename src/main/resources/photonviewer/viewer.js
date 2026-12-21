@@ -1,5 +1,7 @@
 'use strict';
 
+// The viewer's page: finds its token, long-polls Java for what to show and for frames, and draws them. Everything goes
+// through http://photonfx/ (PageHost.java), not window.cefQuery.
 (() => {
     const ORIGIN = 'http://photonfx/';
     const OUT_OF_DATE = new Error('out of date');
@@ -8,6 +10,8 @@
     const hintBox = document.getElementById('hint');
     const badgeBox = document.getElementById('badge');
 
+    // applied: number of the last frame drawn, sent with each frame request. resume: wakes the pump while the page is
+    // hidden.
     const page = {
         base: null,
         running: false,
@@ -37,6 +41,23 @@
 
     const reportedHostErrors = new Set();
 
+    // Upper bound of the wait for an animation frame, so a throttled page never stalls the pump
+    const FRAME_GUARD_MILLIS = 100;
+
+    // Awaited after each drawn frame, so Java produces frames no faster than the browser shows them
+    function nextAnimationFrame() {
+        return new Promise(resolve => {
+            let timer = 0;
+            const done = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+            timer = setTimeout(done, FRAME_GUARD_MILLIS);
+            requestAnimationFrame(done);
+        });
+    }
+
+    // Long-polls frames: 200 carries a new frame, 204 means there is none for this request
     async function pump() {
         while (page.running) {
             if (!page.visible) {
@@ -56,10 +77,12 @@
                         page.reportedFrame = true;
                         host('drawn');
                     }
+                    await nextAnimationFrame();
                 } else if (response.status !== 204) {
                     fail('frame request failed: HTTP ' + response.status);
                 }
             } catch (error) {
+                // a resource of this frame is already gone: skip to a newer frame
                 if (error === OUT_OF_DATE) {
                     await new Promise(resolve => setTimeout(resolve, 30));
                 } else {
@@ -69,6 +92,7 @@
         }
     }
 
+    // Calls Java (PageBridge.java). After a failure only the failure reports still go out.
     function host(method, ...args) {
         if (page.base === null || (page.failed && method !== 'failed' && method !== 'unsupported')) {
             return;
@@ -81,6 +105,7 @@
                 reportedHostErrors.delete(method);
             })
             .catch(error => {
+                // one report per method until it succeeds again
                 if (reportedHostErrors.has(method)) {
                     return;
                 }
@@ -120,6 +145,7 @@
 
     const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+    // Runs on the first state, which says whether software WebGL is accepted
     function boot(state) {
         hintBox.textContent = state.hint;
         badgeBox.textContent = state.badge;
@@ -136,7 +162,7 @@
         }
         window.PhotonViewerInput.attach(canvas, host);
         page.running = true;
-        host('ready', result.version, result.renderer, result.maxTexture);
+        host('ready', result.version, result.renderer, result.maxTexture, result.features, result.note);
         pump();
         return true;
     }
@@ -161,6 +187,7 @@
         }
     }
 
+    // Long-polls the whole state to show, so a late or reloaded page needs no past commands
     async function watchState() {
         let seen = 0;
         let retries = 0;
@@ -207,6 +234,7 @@
         watchState();
     }
 
+    // The page asks for its token; Java also calls photonView.start as a fallback, and only the first one counts
     async function hello() {
         try {
             const response = await fetch(ORIGIN + 'hello', {cache: 'no-store'});
@@ -214,7 +242,7 @@
                 start(await response.text());
             }
         } catch (error) {
-            // the script of Java starts the page
+            // ignored: Java's script starts the page
         }
     }
 

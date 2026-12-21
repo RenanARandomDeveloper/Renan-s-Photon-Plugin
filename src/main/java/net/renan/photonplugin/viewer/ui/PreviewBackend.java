@@ -9,24 +9,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-// Decides how viewers are rendered and logs it. The CPU renderer works on every MCreator version and is the fallback;
-// from MCreator 2026.1 on Chromium is embedded, so the viewer can be rendered on the GPU, in a WebGL2 page.
+// Decides how viewers are rendered. The CPU renderer works on every MCreator version; from 2026.1 on, viewers can
+// use the GPU through a WebGL2 page. A ChromiumProbe checks that once per session, and viewers use the CPU until
+// the verdict.
 //
-// Whether Chromium works here (a WebGL2 page that comes up) is found out once per session by a ChromiumProbe started
-// with the first viewer. Until the verdict, viewers use the CPU, which is ready right away, and switch to Chromium if
-// the verdict is good: no viewer waits for, or shows, a Chromium that does not work.
-//
-// The renderer JVM property (PROPERTY) forces the choice: cpu never uses Chromium; chromium also accepts software WebGL
-// (SwiftShader), which auto (the default) rejects for being slower than the CPU.
+// The renderer JVM property (PROPERTY) forces the choice: cpu never uses Chromium; chromium also accepts software
+// WebGL (SwiftShader), which auto (the default) rejects as slower than the CPU.
 final class PreviewBackend {
-    static final String PROPERTY = "photonplugin.preview.renderer";
+    static final String PROPERTY = BackendChoice.PROPERTY;
     private static final String WEBVIEW = "net.mcreator.ui.chromium.WebView";
     private static final String CEF = "org.cef.CefApp";
     private static final List<Runnable> waiting = new ArrayList<>(); // only on the event thread
     private static String lastAnnouncement;
-    private static String disabledBecause;
+    private static Verdict verdict = Verdict.PENDING;
     private static boolean chromiumWorked;
-    private static boolean chromiumStarted;
     private static boolean probing;
     private static Runnable endProbe = () -> {
     };
@@ -40,29 +36,22 @@ final class PreviewBackend {
     // old MCreator versions never load them. host: the viewer's window, where the probe runs if it has not started yet.
     static PreviewSurface openChromium(Window host, PreviewCamera camera, String message, ChromiumSurface.Failure failed,
                                        Runnable decided) {
-        String choice = System.getProperty(PROPERTY, "auto").toLowerCase(Locale.ROOT);
-        String disabled = disabledReason();
-        if (disabled != null) {
-            announce("CPU (Java2D): " + disabled);
-            return null;
-        }
-        if (choice.equals("cpu")) {
-            announce("CPU (Java2D), as set by -D" + PROPERTY + "=cpu");
-            return null;
-        }
-        if (!hasChromium()) {
-            announce("CPU (Java2D): this MCreator version has no Chromium (2026.1 or later has)");
-            return null;
-        }
+        String renderer = System.getProperty(PROPERTY, "auto").toLowerCase(Locale.ROOT);
         try {
-            if (!isChromiumStarted()) {
-                if (!waiting.contains(decided)) {
-                    waiting.add(decided);
+            return switch (BackendChoice.of(renderer, hasChromium(), GpuPreference.enabled(), verdict())) {
+                case BackendChoice.UseCpu(String reason) -> {
+                    announce("CPU (Java2D): " + reason);
+                    yield null;
                 }
-                startProbe(host, choice.equals("chromium"));
-                return null;
-            }
-            return new ChromiumSurface(camera, message, choice.equals("chromium"), failed);
+                case BackendChoice.Check(boolean software) -> {
+                    if (!waiting.contains(decided)) {
+                        waiting.add(decided);
+                    }
+                    startProbe(host, software);
+                    yield null;
+                }
+                case BackendChoice.Open(boolean software) -> new ChromiumSurface(camera, message, software, failed);
+            };
         } catch (Exception | LinkageError error) {
             PhotonLog.warn("FX viewer: Chromium could not be started", error);
             disableChromium("Chromium could not be started (" + error + ")");
@@ -70,12 +59,24 @@ final class PreviewBackend {
         }
     }
 
-    static void forget(Runnable decided) {
-        waiting.remove(decided);
+    // Starts the Chromium check now, when MCreator opens a workspace, instead of with the first viewer: by the time a
+    // viewer opens the verdict is usually known, so it opens on Chromium at once and not on the CPU first. Does nothing
+    // where openChromium would not check either (no Chromium, CPU forced, GPU preference off) or the verdict is known.
+    static void warmUp(Window host) {
+        String renderer = System.getProperty(PROPERTY, "auto").toLowerCase(Locale.ROOT);
+        try {
+            if (BackendChoice.of(renderer, hasChromium(), GpuPreference.enabled(), verdict())
+                    instanceof BackendChoice.Check(boolean software)) {
+                startProbe(host, software);
+            }
+        } catch (Exception | LinkageError error) {
+            PhotonLog.warn("FX viewer: Chromium could not be started", error);
+            disableChromium("Chromium could not be started (" + error + ")");
+        }
     }
 
-    private static synchronized boolean isChromiumStarted() {
-        return chromiumStarted;
+    static void forget(Runnable decided) {
+        waiting.remove(decided);
     }
 
     private static synchronized void startProbe(Window host, boolean allowSoftware) {
@@ -88,10 +89,12 @@ final class PreviewBackend {
 
     static void chromiumStarts() {
         synchronized (PreviewBackend.class) {
-            if (chromiumStarted) {
+            if (verdict instanceof Verdict.Usable) {
                 return;
             }
-            chromiumStarted = true;
+            if (verdict instanceof Verdict.Pending) {
+                verdict = Verdict.USABLE;
+            }
         }
         decided();
     }
@@ -119,7 +122,7 @@ final class PreviewBackend {
             PhotonLog.warn("FX viewer: one viewer fell back to the CPU renderer: %s", reason);
             return;
         }
-        disabledBecause = reason;
+        verdict = new Verdict.Unusable(reason);
         announce("CPU (Java2D): " + reason);
         decided();
     }
@@ -128,8 +131,8 @@ final class PreviewBackend {
         chromiumWorked = true;
     }
 
-    private static synchronized String disabledReason() {
-        return disabledBecause;
+    private static synchronized Verdict verdict() {
+        return verdict;
     }
 
     static synchronized void announce(String renderer) {

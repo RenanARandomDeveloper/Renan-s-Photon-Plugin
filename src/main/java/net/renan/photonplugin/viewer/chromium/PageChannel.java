@@ -8,26 +8,25 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-// Link between a viewer's rasterizer and its page: the rasterizer publishes frames and offers the bulky resources they
-// refer to; the page pulls both through the PageHost. Only the newest frame is kept: a slow page simply skips the ones
-// it did not ask for.
+// Link between a viewer's rasterizer and its page: the page pulls frames and resources through the PageHost, and
+// only the newest frame is kept. It also carries the page's calls and the state the page long-polls, without
+// MCreator's JavaScript bridge (window.cefQuery).
 //
-// The page and Java also talk through here, in both directions, without MCreator's JavaScript bridge (window.cefQuery):
-// the page reports with calls (call) and learns what to show from a state (state) that it long-polls, like the frames.
-//
-// The channel outlives the viewer's scenes and each scene has a rasterizer that adopts it. A replaced rasterizer may
-// still be finishing a frame; anything it publishes or offers after that is discarded, so the page never shows a frame
-// from a scene that has left.
+// The channel outlives scenes: each new rasterizer adopts it, and late output from a replaced one is discarded.
 public final class PageChannel {
+    // What the page can do beyond the basics, as it reports when it is ready (a bit per feature). Until it has, it is
+    // taken to do none of it.
+    public static final int FEATURE_LIGHTING = 1;
     private static final SecureRandom RANDOM = new SecureRandom();
     // Even a page that does not consume frames receives one per second, so a viewer shown again is never stale.
     private static final long HEARTBEAT_NANOS = 1_000_000_000L;
-
     // 64 random bits that other Chromium pages cannot guess; nextLong does not block, unlike generateSeed
     private final String token = Long.toHexString(RANDOM.nextLong());
     private final Map<String, byte[]> resources = new ConcurrentHashMap<>();
     private final TextureStore textures = new TextureStore();
-    private byte[] frame;
+    private final TintStore tints = new TintStore();
+    private final FrameBuffer.Pool buffers = new FrameBuffer.Pool();
+    private FrameBuffer frame;
     private long frameSeq;
     private long takenSeq;
     private long publishedAt;
@@ -38,7 +37,7 @@ public final class PageChannel {
     private long drawnSeq;
     private long drawnAt = askedAt;
     private int owner;
-    private Consumer<byte[]> waiter;
+    private Consumer<FrameBuffer> waiter;
     private boolean closed;
     // The state the page shows, as JSON, numbered so the page knows whether it has the newest.
     private String state = "{}";
@@ -48,6 +47,15 @@ public final class PageChannel {
     private volatile JComponent view;
     private volatile PageBridge bridge;
     private volatile boolean contacted;
+    private volatile int features;
+
+    public void setFeatures(int features) {
+        this.features = features;
+    }
+
+    boolean pageDraws(int feature) {
+        return (features & feature) != 0;
+    }
 
     public String token() {
         return token;
@@ -55,6 +63,20 @@ public final class PageChannel {
 
     TextureStore textures() {
         return textures;
+    }
+
+    TintStore tints() {
+        return tints;
+    }
+
+    // A buffer to build the next frame in (holding the caller's reference).
+    FrameBuffer newFrame() {
+        return buffers.acquire();
+    }
+
+    // The newest frame, with a reference the caller must release, or null if there is none.
+    synchronized FrameBuffer latest() {
+        return frame == null ? null : frame.retain();
     }
 
     // Ties the channel to its viewer: view holds the page's browser, which is how PageHost knows the page that asks for
@@ -101,25 +123,28 @@ public final class PageChannel {
         }
     }
 
-    synchronized void withdraw(int by, String name) {
-        if (by == owner) {
-            resources.remove(name);
-        }
-    }
-
-    // A frame resource (bd/N, ov/N, tex/N) or null if it does not exist.
+    // A resource a frame refers to (tex/<id>, tints/<slot>:<id>,<slot>:<id>...) or null if it does not exist.
     byte[] resource(String name) {
-        if (name.startsWith("tex/")) {
-            try {
+        try {
+            if (name.startsWith("tex/")) {
                 return textures.bytes(Integer.parseInt(name.substring(4)));
-            } catch (NumberFormatException notANumber) {
-                return null;
             }
+            if (name.startsWith("tints/")) {
+                String[] pairs = name.substring(6).split("[:,]");
+                long[] slotAndId = new long[pairs.length];
+                for (int i = 0; i < pairs.length; i++) {
+                    slotAndId[i] = Long.parseLong(pairs[i]);
+                }
+                return slotAndId.length % 2 == 0 ? tints.rows(slotAndId) : null;
+            }
+        } catch (NumberFormatException notANumber) {
+            return null;
         }
         return resources.get(name);
     }
 
-    synchronized void publish(int by, long seq, byte[] data) {
+    // Makes data the newest frame (the channel takes a reference of its own; the caller keeps and releases its).
+    synchronized void publish(int by, long seq, FrameBuffer data) {
         if (closed || by != owner) {
             return;
         }
@@ -127,15 +152,19 @@ public final class PageChannel {
         if (frameSeq <= drawnSeq) {
             drawnAt = publishedAt;
         }
-        frame = data;
+        FrameBuffer replaced = frame;
+        frame = data.retain();
         frameSeq = seq;
+        if (replaced != null) {
+            replaced.release();
+        }
         if (waiter != null) {
-            Consumer<byte[]> ready = waiter;
+            Consumer<FrameBuffer> ready = waiter;
             waiter = null;
             takenSeq = seq;
             // the page's open request has just been answered: it now has the stall time to draw and ask again
             askedAt = publishedAt;
-            ready.accept(data);
+            ready.accept(data.retain());
         }
     }
 
@@ -146,8 +175,8 @@ public final class PageChannel {
     }
 
     // Calls ready with the first frame newer than since (right away if there is one; otherwise when it is published) or
-    // with null if the channel closes or the page asks again.
-    synchronized void await(long since, Consumer<byte[]> ready) {
+    // with null if the channel closes or the page asks again. The frame comes with a reference that ready must release.
+    synchronized void await(long since, Consumer<FrameBuffer> ready) {
         contacted = true;
         long now = System.nanoTime();
         askedAt = now;
@@ -164,7 +193,7 @@ public final class PageChannel {
             ready.accept(null);
         } else if (frame != null && frameSeq > since) {
             takenSeq = frameSeq;
-            ready.accept(frame);
+            ready.accept(frame.retain());
         } else {
             waiter = ready;
         }
@@ -217,7 +246,7 @@ public final class PageChannel {
         return asking && drawing;
     }
 
-    synchronized void cancel(Consumer<byte[]> ready) {
+    synchronized void cancel(Object ready) {
         if (waiter == ready) {
             waiter = null;
         }
@@ -229,7 +258,10 @@ public final class PageChannel {
     synchronized void close() {
         closed = true;
         bridge = null;
-        frame = null;
+        if (frame != null) {
+            frame.release();
+            frame = null;
+        }
         if (waiter != null) {
             waiter.accept(null);
             waiter = null;

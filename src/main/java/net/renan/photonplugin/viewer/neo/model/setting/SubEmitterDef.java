@@ -6,7 +6,7 @@ import net.renan.photonplugin.viewer.neo.model.number.NumberFunction;
 // (hierarchyTargetId: that object and what hangs under it is a template which only plays when spawned).
 // followParent keeps a Birth sub-emitter stuck to its particle, alignToVelocity turns it to the particle's heading,
 // shareMaxParticles makes the copies share the template's particle cap. inheritMode Particle applies the inherited
-// colour / size / rotation / remaining lifetime to each particle the sub-emitter spawns; Emitter (what older files are
+// color / size / rotation / remaining lifetime to each particle the sub-emitter spawns; Emitter (what older files are
 // stamped with) changes the sub-emitter itself.
 public record SubEmitterDef(String fxId, Event event, NumberFunction emitProbability, int tickInterval,
                             boolean inheritColor, boolean inheritSize, boolean inheritRotation,
@@ -39,9 +39,7 @@ public record SubEmitterDef(String fxId, Event event, NumberFunction emitProbabi
         return isHierarchy() || fxId != null;
     }
 
-    /**
-     * What the scene's effect resolver is asked for: the other effect's id, or a hierarchy template marker.
-     */
+    // What the scene's effect resolver is asked for: the other effect's id, or a hierarchy template marker.
     public String resolverKey() {
         return isHierarchy() ? HIERARCHY_KEY_PREFIX + hierarchyTargetId : fxId;
     }

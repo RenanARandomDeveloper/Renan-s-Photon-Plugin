@@ -10,9 +10,9 @@ import java.awt.geom.AffineTransform;
 // sorting, lighting); the rasterizer only turns it into pixels: SoftRasterizer on the CPU (the reference, available on
 // every MCreator version) or the Chromium one on the GPU.
 //
-// A frame starts with begin and is drawn strictly in this order: backdrop, add (ground glow), triangles, haze (fog and
-// volumetric light), overlay; it ends with present. A frame that fails midway is abandoned: the next begin starts
-// clean.
+// A frame starts with begin and is drawn strictly in this order: backdrop (the background color, then what backdropPen
+// draws on it), add (ground glow), triangles, haze (fog and volumetric light), overlayPen; it ends with present. A frame
+// that fails midway is abandoned: the next begin starts clean.
 public interface Rasterizer {
     // Whether the rasterizer shows the frames on its own; present then needs no destination to copy them to.
     default boolean showsItself() {
@@ -25,9 +25,25 @@ public interface Rasterizer {
         return true;
     }
 
-    Graphics2D begin(int width, int height);
+    // Starts a frame filled with the background color (0xRRGGBB).
+    void begin(int width, int height, int background);
+
+    // Draws over the background, under the ground glow and the effect (the ground grid).
+    Pen backdropPen();
 
     void add(SceneLighting.Glow ground);
+
+    // A rasterizer that evaluates the lighting itself (on the GPU, cell by cell as SceneLighting does) takes its
+    // description instead of the result: it answers true and the glow of the ground (before the triangles) or the haze
+    // (after them) is its to draw, nothing included if there is nothing to draw. With false (the default) the caller
+    // computes SceneLighting.ground / haze and hands the result to add / haze.
+    default boolean lightGround(SceneLighting lighting, PreviewCamera camera) {
+        return false;
+    }
+
+    default boolean lightHaze(SceneLighting lighting, PreviewCamera camera) {
+        return false;
+    }
 
     // Draws a texture tile: the pixels of the outline triangle (x0,y0,x1,y1,x2,y2 in frame coordinates) that placement
     // (texel space to frame) maps inside the texture, blended with blend. Calls for the same triangle share the same
@@ -38,14 +54,12 @@ public interface Rasterizer {
     // scattering).
     void haze(SceneLighting.Haze haze);
 
-    Graphics2D overlay();
+    // Draws over everything else, haze included (the gizmos).
+    Pen overlayPen();
 
-    // Stencil portals, drawn before the frame's other triangles. A portal is opened by the triangles
-    // drawn between beginPortalMask and endPortalMask: nothing of them reaches the frame, they only mark the pixels
-    // where the alpha they draw is above cutoff (a later mask of the same id adds to it). The triangles drawn between
-    // beginPortalContent and endPortalContent only reach the pixels where portal id is open (inside) or is not (outside);
-    // id 0 stands for a portal that opened nowhere. Calls nest properly and the marks last until the next begin. A
-    // rasterizer that answers false to drawsPortals is not given any of these.
+    // Stencil portals, drawn before the other triangles. Mask triangles only mark pixels whose alpha is above
+    // cutoff; content triangles only reach pixels where portal id is open (inside) or not (outside); id 0 means it
+    // opened nowhere. Calls nest and marks last until the next begin. Only used if drawsPortals is true.
     default boolean drawsPortals() {
         return false;
     }

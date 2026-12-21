@@ -3,6 +3,7 @@ package net.renan.photonplugin.viewer.ui;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import net.mcreator.Launcher;
+import net.mcreator.ui.chromium.CefUtils;
 import net.mcreator.ui.chromium.WebView;
 import net.mcreator.ui.init.L10N;
 import net.renan.photonplugin.io.PhotonLog;
@@ -14,6 +15,7 @@ import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.Rasterizer;
 
 import javax.swing.*;
+import java.awt.*;
 import java.awt.event.HierarchyEvent;
 import java.awt.image.BufferedImage;
 import java.util.concurrent.ExecutorService;
@@ -21,15 +23,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-// GPU viewer: an MCreator WebView (Chromium) with photonviewer/viewer.html, which draws with WebGL2 the frames of a
-// GpuRasterizer and returns the camera gestures. Nothing goes through MCreator's JavaScript bridge (window.cefQuery).
-// The frames, the state the page shows (message or scene, paused, on screen) and what the page reports all go through
-// the PageHost; the only script is the one that hands the page its token, as a fallback for the page's own request for
-// it (PageHost, "hello"). This class publishes the state and watches whether the page works. If the page cannot use the
-// GPU, fails or does not come up, failed is called once and the panel opens a new page or switches to the CPU surface.
+// GPU viewer: an MCreator WebView running photonviewer/viewer.html, which draws a GpuRasterizer's frames with
+// WebGL2 and returns camera gestures. Frames, state and reports go through the PageHost, not MCreator's JavaScript
+// bridge; the only script hands the page its token, as a fallback.
 //
-// Everything except the Chromium callbacks runs on the event thread. The token script runs on a thread of its own
-// because WebView.executeScript blocks until the script runs.
+// If the page cannot use the GPU, fails or does not come up, failed is called once. Runs on the event thread,
+// except the Chromium callbacks and the token script (executeScript blocks).
 final class ChromiumSurface implements PreviewSurface {
     // From MCreator 2026.2 on, resources are served at http://mcreator/; 2026.1 serves at classloader://.
     private static final long FIRST_HTTP_RESOURCES = 202_600_200_000L;
@@ -74,6 +73,9 @@ final class ChromiumSurface implements PreviewSurface {
     private boolean showsScene;
     private boolean drawn;
     private volatile boolean finished;
+    private boolean disposed;
+    // What the viewer shows while the page is not up yet; null when the WebView is on its own (see Stage)
+    private Stage stage;
 
     ChromiumSurface(PreviewCamera camera, String message, boolean allowSoftware, Failure failed) {
         this.message = message;
@@ -83,8 +85,9 @@ final class ChromiumSurface implements PreviewSurface {
         try {
             channel.attach(view, new PageBridge(camera, new PageBridge.Listener() {
                 @Override
-                public void ready(String renderer, String version) {
-                    SwingUtilities.invokeLater(() -> onReady(renderer, version));
+                public void ready(String renderer, String version, int features, String note) {
+                    channel.setFeatures(features); // before the first frame is made
+                    SwingUtilities.invokeLater(() -> onReady(renderer, version, note));
                 }
 
                 @Override
@@ -118,6 +121,10 @@ final class ChromiumSurface implements PreviewSurface {
             scripts.shutdownNow();
             view.close();
             throw error;
+        }
+        if (CefUtils.useOSR()) {
+            // a windowless WebView is a Swing component, so a cover can sit over it; a native one cannot be covered
+            stage = new Stage(view, () -> message);
         }
         publish();
         startTimeout.setRepeats(false);
@@ -156,7 +163,7 @@ final class ChromiumSurface implements PreviewSurface {
 
     @Override
     public JComponent component() {
-        return view;
+        return stage != null ? stage : view;
     }
 
     @Override
@@ -206,8 +213,39 @@ final class ChromiumSurface implements PreviewSurface {
         return drawn;
     }
 
+    // The viewer has left the screen and may come back (see Parking): the page is told it is hidden, so it stops asking
+    // for frames, and nothing is counted against it meanwhile. False if the surface has already ended, which the caller
+    // must treat as one to discard.
+    boolean park() {
+        if (finished) {
+            return false;
+        }
+        startTimeout.stop();
+        frameTimeout.stop();
+        showing = false;
+        publish();
+        return true;
+    }
+
+    // The viewer is back: the page learns whether it is on screen (the viewer may still be hidden, as when it is in a
+    // tab that is not selected) and the checks that count only on screen start again. False if the surface has ended.
+    boolean unpark() {
+        if (finished) {
+            return false;
+        }
+        pushVisibility();
+        watchStart();
+        watchFrames();
+        return true;
+    }
+
+    // Ends the surface; calling it again does nothing.
     @Override
     public void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
         finished = true;
         startTimeout.stop();
         frameTimeout.stop();
@@ -244,13 +282,17 @@ final class ChromiumSurface implements PreviewSurface {
         }
     }
 
-    private void onReady(String renderer, String version) {
+    private void onReady(String renderer, String version, String note) {
         if (finished) {
             return;
         }
         ready = true;
         startTimeout.stop();
-        PreviewBackend.announce("Chromium (GPU), " + version + " on " + renderer);
+        if (stage != null) {
+            stage.uncover();
+        }
+        PreviewBackend.announce("Chromium (GPU), " + version + " on " + renderer
+                + (note.isEmpty() ? "" : "; " + note));
         watchFrames();
         PreviewBackend.chromiumStarts();
     }
@@ -336,5 +378,58 @@ final class ChromiumSurface implements PreviewSurface {
     @FunctionalInterface
     interface Failure {
         void accept(String reason, boolean retryable);
+    }
+
+    // The WebView plus a cover over it: until the page is up the WebView shows the theme's background (dark, nearly
+    // black), a flash before the page's own. The cover has the page's colors and the same message, so the viewer
+    // looks the same as the CPU one it replaces. It goes away shortly after the page reports ready, which leaves
+    // the page time to paint its first frame under it.
+    private static final class Stage extends JPanel {
+        private static final Color BACKGROUND = new Color(0x2b2f36);
+        private static final Color MESSAGE = new Color(0xa8adb5);
+        private static final int UNCOVER_DELAY_MILLIS = 150;
+
+        private final JComponent cover;
+
+        Stage(JComponent view, java.util.function.Supplier<String> message) {
+            super(null);
+            setOpaque(true);
+            setBackground(BACKGROUND);
+            cover = new JComponent() {
+                @Override
+                protected void paintComponent(Graphics g) {
+                    g.setColor(BACKGROUND);
+                    g.fillRect(0, 0, getWidth(), getHeight());
+                    String text = message.get();
+                    if (text != null && !text.isEmpty()) {
+                        g.setFont(getFont().deriveFont(12f));
+                        g.setColor(MESSAGE);
+                        FontMetrics metrics = g.getFontMetrics();
+                        g.drawString(text, Math.max(0, (getWidth() - metrics.stringWidth(text)) / 2),
+                                (getHeight() + metrics.getAscent() - metrics.getDescent()) / 2);
+                    }
+                }
+            };
+            cover.setOpaque(true);
+            add(cover); // first: on top
+            add(view);
+        }
+
+        void uncover() {
+            Timer timer = new Timer(UNCOVER_DELAY_MILLIS, e -> {
+                remove(cover);
+                revalidate();
+                repaint();
+            });
+            timer.setRepeats(false);
+            timer.start();
+        }
+
+        @Override
+        public void doLayout() {
+            for (Component child : getComponents()) {
+                child.setBounds(0, 0, getWidth(), getHeight());
+            }
+        }
     }
 }

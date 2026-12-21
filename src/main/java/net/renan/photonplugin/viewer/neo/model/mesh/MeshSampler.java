@@ -143,14 +143,6 @@ public final class MeshSampler {
         return vertices.isEmpty();
     }
 
-    public Vec3 randomVertex(float t) {
-        if (vertices.isEmpty()) {
-            return null;
-        }
-        int index = Math.min(vertices.size() - 1, (int) (vertices.size() * t));
-        return vertices.get(index);
-    }
-
     public Edge randomEdge(float t) {
         if (edges.isEmpty()) {
             return null;

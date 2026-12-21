@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 
-// What the page reports to Java: the WebGL2 context result, frames drawn and the camera mouse gestures. The page makes
+// What the page reports to Java: the WebGL2 context result and its features, frames drawn and the camera mouse gestures. The page makes
 // the calls as requests to the PageHost (host/<name>?<JSON arguments>), which hand them to call.
 //
 // Calls arrive on a Chromium thread: the Listener must not block.
@@ -22,7 +22,8 @@ public final class PageBridge {
     public void call(String method, String json) {
         JsonArray args = JsonParser.parseString(json).getAsJsonArray();
         switch (method) {
-            case "ready" -> listener.ready(args.get(1).getAsString(), args.get(0).getAsString());
+            case "ready" -> listener.ready(args.get(1).getAsString(), args.get(0).getAsString(),
+                    args.size() > 3 ? args.get(3).getAsInt() : 0, args.size() > 4 ? args.get(4).getAsString() : "");
             case "unsupported" -> listener.unsupported(args.get(0).getAsString(), args.get(1).getAsString());
             case "failed" -> listener.failed(args.get(0).getAsString());
             case "drawn" -> listener.drawn();
@@ -37,7 +38,9 @@ public final class PageBridge {
     }
 
     public interface Listener {
-        void ready(String renderer, String version);
+        // features: what the page can draw besides the basics (PageChannel.FEATURE_*); note: why one it has left out is
+        // not available, or empty.
+        void ready(String renderer, String version, int features, String note);
 
         void unsupported(String reason, String renderer);
 

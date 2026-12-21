@@ -16,8 +16,8 @@ public final class Noise {
     private final NumberFunction rotation;
     private final NumberFunction size;
     private final PerlinNoise generator = new PerlinNoise(0);
-    // Unity-style noise: a curl field that moves, rolls and scales the particles. `legacy` (stamped on effects
-    // saved before it) keeps the old per-particle noise offset, which the members above describe
+    // Unity-style noise: a curl field that moves, rolls and scales the particles. `legacy` (stamped on older
+    // effects) selects the per-particle noise offset configured by the members above
     private final boolean legacy;
     private final NumberFunction3 strength;
     private final NumberFunction scrollSpeed;

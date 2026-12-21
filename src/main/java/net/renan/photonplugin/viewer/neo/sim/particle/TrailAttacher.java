@@ -55,7 +55,7 @@ final class TrailAttacher {
             return;
         }
         if (trails.isRibbon()) {
-            // a ribbon joins the live particles (see RibbonStrips); only the colour random is drawn at birth, on the tick
+            // a ribbon joins the live particles (see RibbonStrips); only the color random is drawn at birth, on the tick
             p.mem.get("trails-color");
             return;
         }

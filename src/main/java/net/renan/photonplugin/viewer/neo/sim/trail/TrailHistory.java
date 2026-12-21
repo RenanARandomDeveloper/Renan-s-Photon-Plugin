@@ -4,12 +4,10 @@ import net.renan.photonplugin.viewer.common.math.Vec3;
 
 import java.util.Arrays;
 
-/**
- * The recorded path of a trail head in Photon's Window lifetime mode: positions stamped with a clock that
- * advances with the simulation. What is visible is whatever was recorded during the last {@code window} ticks, so a
- * lifetime that changes grows or shrinks the whole trail at once, and the old end is cut in by time rather than
- * dropping a vertex at a time.
- */
+// The recorded path of a trail head in Photon's Window lifetime mode: positions stamped with a clock that
+// advances with the simulation. What is visible is whatever was recorded during the last window ticks, so a
+// lifetime that changes grows or shrinks the whole trail at once, and the old end is cut in by time rather than
+// dropping a vertex at a time.
 final class TrailHistory {
     static final int MAX_SAMPLES = 4096;
     // points closer than this are one point: a shorter segment has no usable direction
@@ -43,9 +41,7 @@ final class TrailHistory {
         }
     }
 
-    /**
-     * Records the head unless it has not moved minVertexDistance from the last sample that is still visible.
-     */
+    // Records the head unless it has not moved minVertexDistance from the last sample that is still visible.
     void record(Vec3 position, float minVertexDistance, float currentWindow) {
         if (!Float.isFinite(position.x + position.y + position.z)) {
             return;
@@ -65,9 +61,7 @@ final class TrailHistory {
         append(position.x, position.y, position.z, clock);
     }
 
-    /**
-     * Drops samples older than maxRetention, keeping one before the cutoff so the cut stays exact.
-     */
+    // Drops samples older than maxRetention, keeping one before the cutoff so the cut stays exact.
     void evictOlderThan(float maxRetention) {
         if (size == 0) {
             return;
@@ -86,11 +80,9 @@ final class TrailHistory {
         return size > 0 && times[head + size - 1] >= time;
     }
 
-    /**
-     * Feeds the points of the window ending at renderClock to out, oldest first: the old end cut in between the two
-     * samples that straddle the cutoff, then the samples, then the live head (when given). Coincident neighbours
-     * collapse into the newer one. Each point comes with its time left in the window.
-     */
+    // Feeds the points of the window ending at renderClock to out, oldest first: the old end cut in between the two
+    // samples that straddle the cutoff, then the samples, then the live head (when given). Coincident neighbors
+    // collapse into the newer one. Each point comes with its time left in the window.
     void projectFrame(float renderClock, float window, Vec3 headPosition, PointSink out) {
         if (!(window > 0f) || !Float.isFinite(window) || !Float.isFinite(renderClock)) {
             return;

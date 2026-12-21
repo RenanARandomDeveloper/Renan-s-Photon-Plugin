@@ -23,6 +23,7 @@ import net.renan.photonplugin.ui.resources.ResourceMenusForge;
 import net.renan.photonplugin.ui.resources.ResourceMenusNeo;
 import net.renan.photonplugin.ui.workspace.WorkspaceMenuForge;
 import net.renan.photonplugin.ui.workspace.WorkspaceMenuNeo;
+import net.renan.photonplugin.viewer.ui.FxPreviewAttacher;
 
 import javax.swing.*;
 import java.util.List;
@@ -60,6 +61,7 @@ public final class Photon extends JavaPlugin {
 
             PhotonLog.info("Activating generator flavor: %s", flavor.name());
             toggles(flavor, m).forEach(t -> guard("Activation step failed.", t.on()));
+            guard("Failed to warm up the FX viewer.", () -> FxPreviewAttacher.warmUpBackend(m));
         }));
     }
 

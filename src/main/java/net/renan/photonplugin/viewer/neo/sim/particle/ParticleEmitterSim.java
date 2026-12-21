@@ -179,9 +179,7 @@ public final class ParticleEmitterSim {
         return carriedTrails;
     }
 
-    /**
-     * The strips of Ribbon-mode trails (drawn like trails, but never ticked: they are rebuilt each frame).
-     */
+    // The strips of Ribbon-mode trails (drawn like trails, but never ticked: they are rebuilt each frame).
     public List<TrailEmitterSim> ribbonStrips() {
         return ribbonStrips.strips();
     }
@@ -443,7 +441,7 @@ public final class ParticleEmitterSim {
         ShapeSetting.Result shapeResult = new ShapeSetting.Result();
         config.shape.sample(random, context, emitterMem, shapeMesh, shapeImage, localPos, localVel, shapeResult);
         if (shapeResult.removed) {
-            // the shape's texture mask cancelled it: nothing more is drawn for it, as in Photon
+            // the shape's texture mask canceled it: nothing more is drawn for it, as in Photon
             p.removed = true;
             return p;
         }

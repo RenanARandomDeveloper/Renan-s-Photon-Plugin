@@ -2,7 +2,6 @@ package net.renan.photonplugin.viewer.chromium;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 // A growing little-endian byte buffer: the binary frames and tables sent to the page are built in it.
 final class Wire {
@@ -24,6 +23,10 @@ final class Wire {
 
     int size() {
         return buffer.position();
+    }
+
+    int capacity() {
+        return buffer.capacity();
     }
 
     void clear() {
@@ -56,9 +59,18 @@ final class Wire {
         buffer.position(buffer.position() + values.length * 4);
     }
 
-    void putBytes(byte[] values) {
-        reserve(values.length);
-        buffer.put(values);
+    // Characters 0..127, one byte each (the frame header is JSON made of numbers and fixed words).
+    void putAscii(CharSequence text) {
+        int length = text.length();
+        reserve(length);
+        for (int i = 0; i < length; i++) {
+            buffer.put((byte) text.charAt(i));
+        }
+    }
+
+    // Backing array: the first size() bytes are what was written.
+    byte[] array() {
+        return buffer.array();
     }
 
     void putAll(Wire other) {
@@ -71,11 +83,6 @@ final class Wire {
         while ((buffer.position() & 3) != 0) {
             putByte(0);
         }
-    }
-
-    // Bytes written. An exactly sized Wire hands out its own array: call it once, on a Wire that will not be reused.
-    byte[] toBytes() {
-        return buffer.position() == buffer.capacity() ? buffer.array() : Arrays.copyOf(buffer.array(), buffer.position());
     }
 
     private void reserve(int more) {

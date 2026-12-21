@@ -7,8 +7,8 @@ import net.renan.photonplugin.viewer.neo.sim.MemRandom;
 
 import java.util.List;
 
-// Port of Photon's UVAnimationSetting. The frame blend (next cell + blend factor) only feeds shader graphs, so
-// a plain texture is drawn with the current cell, like before.
+// Port of Photon's UVAnimationSetting. The frame blend (next cell + blend factor) only feeds shader graphs, so a
+// plain texture is drawn with the current cell.
 public record UvAnimation(boolean enable, int tilesX, int tilesY, Animation animation,
                           NumberFunction frameOverTime, NumberFunction startFrame, float cycle,
                           Mode mode, RowMode rowMode, int rowIndex, TimeMode timeMode, float fps, Range speedRange,
@@ -28,7 +28,7 @@ public record UvAnimation(boolean enable, int tilesX, int tilesY, Animation anim
     // speedBps: the particle's speed in blocks per second (Speed mode); ageSeconds: its age (FPS mode)
     public UvRect getUvs(double t, MemRandom mem, float speedBps, float ageSeconds) {
         float start = (float) startFrame.get(t, mem.of("uv-startFrame"));
-        // Lifetime keeps the pre-V9 (int) truncation (it only differs below zero); the new modes floor
+        // Lifetime truncates to int, as pre-V9 Photon does (only differs below zero); the other time modes floor
         boolean truncate = timeMode == TimeMode.LIFETIME;
         if (mode == Mode.SPRITES) {
             int count = sprites.size();

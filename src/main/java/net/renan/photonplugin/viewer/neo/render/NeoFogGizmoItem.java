@@ -4,15 +4,17 @@ import net.renan.photonplugin.viewer.common.math.Mat4;
 import net.renan.photonplugin.viewer.common.math.Vec3;
 import net.renan.photonplugin.viewer.common.model.RenderSettings;
 import net.renan.photonplugin.viewer.common.render.Java2DFxRenderer;
+import net.renan.photonplugin.viewer.common.render.Pen;
 import net.renan.photonplugin.viewer.common.render.PreviewCamera;
 import net.renan.photonplugin.viewer.common.render.RenderItem;
 import net.renan.photonplugin.viewer.common.render.ground.GroundExtent;
 
-import java.awt.*;
 import java.awt.geom.Line2D;
 
 public record NeoFogGizmoItem(Mat4 localToWorld, boolean sphere, int rgb, float depthKey) implements RenderItem {
     private static final int RING_SEGMENTS = 24;
+    private static final float OPACITY = 0.55f;
+    private static final float WIDTH = 1.2f;
     private static final int[][] BOX_EDGES = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7}, {7, 6}, {6, 4},
             {0, 4}, {1, 5}, {2, 6}, {3, 7}};
 
@@ -40,10 +42,7 @@ public record NeoFogGizmoItem(Mat4 localToWorld, boolean sphere, int rgb, float 
     }
 
     @Override
-    public void draw(Java2DFxRenderer renderer, Graphics2D g2, int width, int height, PreviewCamera camera) {
-        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.55f));
-        g2.setColor(new Color(rgb));
-        g2.setStroke(new BasicStroke(1.2f));
+    public void draw(Java2DFxRenderer renderer, Pen pen, int width, int height, PreviewCamera camera) {
         if (sphere) {
             for (int axis = 0; axis < 3; axis++) {
                 PreviewCamera.Projected prev = null;
@@ -58,7 +57,7 @@ public record NeoFogGizmoItem(Mat4 localToWorld, boolean sphere, int rgb, float 
                     };
                     PreviewCamera.Projected pp = camera.project(localToWorld.transformPosition(local), width, height);
                     if (prev != null && pp != null) {
-                        g2.draw(new Line2D.Float(prev.x(), prev.y(), pp.x(), pp.y()));
+                        pen.stroke(new Line2D.Float(prev.x(), prev.y(), pp.x(), pp.y()), rgb, OPACITY, WIDTH);
                     }
                     prev = pp;
                 }
@@ -71,10 +70,10 @@ public record NeoFogGizmoItem(Mat4 localToWorld, boolean sphere, int rgb, float 
             }
             for (int[] e : BOX_EDGES) {
                 if (corners[e[0]] != null && corners[e[1]] != null) {
-                    g2.draw(new Line2D.Float(corners[e[0]].x(), corners[e[0]].y(), corners[e[1]].x(), corners[e[1]].y()));
+                    pen.stroke(new Line2D.Float(corners[e[0]].x(), corners[e[0]].y(), corners[e[1]].x(), corners[e[1]].y()),
+                            rgb, OPACITY, WIDTH);
                 }
             }
         }
-        g2.setComposite(AlphaComposite.SrcOver);
     }
 }

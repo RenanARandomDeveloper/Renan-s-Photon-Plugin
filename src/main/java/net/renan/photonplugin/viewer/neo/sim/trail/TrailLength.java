@@ -4,10 +4,8 @@ import net.renan.photonplugin.viewer.common.math.Vec3;
 
 import java.util.List;
 
-/**
- * Photon 2.2.13's Max Length / Length Fade for a trail's path (oldest point first). All lengths are measured along the
- * path continued to the {@code head} when one is given, else from the newest point.
- */
+// Photon 2.2.13's Max Length / Length Fade for a trail's path (oldest point first). All lengths are measured along the
+// path continued to the head when one is given, else from the newest point.
 final class TrailLength {
     private TrailLength() {
     }
@@ -20,9 +18,7 @@ final class TrailLength {
         return head != null && Float.isFinite(head.x) && Float.isFinite(head.y) && Float.isFinite(head.z);
     }
 
-    /**
-     * The oldest point {@link #trim} keeps or cuts into, so a copy can skip everything older.
-     */
+    // The oldest point trim keeps or cuts into, so a copy can skip everything older.
     static int oldestWithin(List<TrailEmitterSim.Tail> path, float maxLength, Vec3 head) {
         int size = path.size();
         if (!active(maxLength) || size == 0) {
@@ -43,10 +39,8 @@ final class TrailLength {
         return 0;
     }
 
-    /**
-     * Drops the oldest end so the path, continued to {@code head} when given, is at most {@code maxLength} long. The new
-     * oldest point is cut in where the limit falls; returns whether anything was cut.
-     */
+    // Drops the oldest end so the path, continued to head when given, is at most maxLength long. The new
+    // oldest point is cut in where the limit falls; returns whether anything was cut.
     static boolean trim(List<TrailEmitterSim.Tail> path, float maxLength, Vec3 head) {
         int size = path.size();
         if (!active(maxLength) || size == 0) {
@@ -90,10 +84,8 @@ final class TrailLength {
         return false;
     }
 
-    /**
-     * Fades the alpha out over the last {@code fade} (a fraction) of {@code maxLength}, measured back along the path from
-     * {@code head} when given, else from the newest point, so a cut tail ends at 0.
-     */
+    // Fades the alpha out over the last fade (a fraction) of maxLength, measured back along the path from
+    // head when given, else from the newest point, so a cut tail ends at 0.
     static void fade(List<TrailEmitterSim.Tail> path, float maxLength, float fade, Vec3 head) {
         int size = path.size();
         if (!active(maxLength) || !(fade > 0f) || size == 0) {

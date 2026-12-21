@@ -30,11 +30,6 @@ public record RenderSettings(Layer layer, int orderInLayer, VertexSorting vertex
         return layer == Layer.TRANSLUCENT || portal != null;
     }
 
-    public RenderSettings withOrderInLayer(int order) {
-        return new RenderSettings(layer, order, vertexSorting, sortingLayer, sortByDistance, sortingFudge, groups,
-                emitterPos, owner, portal);
-    }
-
     public RenderSettings withContext(List<SortGroup> groups, Vec3 emitterPos, Object owner) {
         return new RenderSettings(layer, orderInLayer, vertexSorting, sortingLayer, sortByDistance, sortingFudge,
                 groups, emitterPos, owner, portal);

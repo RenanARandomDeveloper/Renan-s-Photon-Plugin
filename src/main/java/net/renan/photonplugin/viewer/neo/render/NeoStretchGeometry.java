@@ -4,7 +4,7 @@ import net.renan.photonplugin.viewer.common.math.Vec3;
 
 // Port of Photon's StretchedBillboardGeometry: Unity's velocity-stretched billboard, classic and freeform.
 // Sizes are Unity's (a Photon size doubled), the velocity is in blocks/second, and `p` is the particle relative to the
-// eye. The quad is a parallelogram in general, so it comes out as a centre plus two half axes (corner = c + cx*X + cy*Y).
+// eye. The quad is a parallelogram in general, so it comes out as a center plus two half axes (corner = c + cx*X + cy*Y).
 final class NeoStretchGeometry {
     private NeoStretchGeometry() {
     }

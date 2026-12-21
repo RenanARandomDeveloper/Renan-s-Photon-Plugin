@@ -2,25 +2,21 @@ package net.renan.photonplugin.viewer.neo.sim.trail;
 
 import java.util.Arrays;
 
-/**
- * Keeps a flat two-sided ribbon (Trail, Ara Trail) from folding over at turns too tight for its width.
- * Port of Photon 2.2.13's {@code RibbonSides}; all inputs are flat {@code xyz} float arrays.
- */
+// Keeps a flat two-sided ribbon (Trail, Ara Trail) from folding over at turns too tight for its width.
+// Port of Photon 2.2.13's RibbonSides; all inputs are flat xyz float arrays.
 public final class RibbonSides {
     private RibbonSides() {
     }
 
-    /**
-     * How far each side of a flat ribbon may reach (0..1, {@code sides[2k]} the + side, {@code sides[2k + 1]} the - side)
-     * so it never folds over: a side reaching past the neighbour's section line, on the inside of a turn sharper than
-     * the segment is long, is pulled in to where it meets that line, seen along the two points' mean normal.
-     * {@code facing} is the sign of (offset x segment) . normal a camera-facing ribbon must keep (-1 for a negative
-     * width), 0 for one that doesn't face the camera; a point whose section is turned the other way is pinched to 0.
-     *
-     * @param positions section centres (camera relative is fine, only differences are used)
-     * @param offsets   the + side's offset from each centre (side direction times width)
-     * @param normals   the direction the ribbon is seen along at each section (the view direction)
-     */
+    // How far each side of a flat ribbon may reach (0..1, sides[2k] the + side, sides[2k + 1] the -
+    // side) so it never folds over: on the inside of a sharp turn, a side is pulled in to where it meets the
+    // neighbor's section line. facing is the sign of (offset x segment) . normal a camera-facing ribbon
+    // must keep (-1 for a negative width, 0 if it doesn't face the camera); a section turned the other way is
+    // pinched to 0.
+    //
+    // positions: section centers (only differences are used)
+    // offsets: the + side's offset from each center (side direction times width)
+    // normals: the view direction at each section
     public static void scales(float[] positions, float[] offsets, float[] normals, int count, float facing, float[] sides) {
         Arrays.fill(sides, 0, 2 * count, 1f);
         for (int k = 0; k + 1 < count; k++) {
@@ -54,16 +50,12 @@ public final class RibbonSides {
         }
     }
 
-    /**
-     * {@code triple > sqrt(squaredMargin)}, without the root.
-     */
+    // triple > sqrt(squaredMargin), without the root.
     private static boolean leans(float triple, float squaredMargin) {
         return triple > 0f && triple * triple > squaredMargin;
     }
 
-    /**
-     * Pulls the side in to {@code numerator / across} when that lies in (0, its current reach); divides only then.
-     */
+    // Pulls the side in to numerator / across when that lies in (0, its current reach); divides only then.
     private static void reach(float[] sides, int index, float numerator, float across) {
         float limit = sides[index] * across;
         if (across > 0f ? numerator > 0f && numerator < limit : numerator < 0f && numerator > limit) {
@@ -71,16 +63,12 @@ public final class RibbonSides {
         }
     }
 
-    /**
-     * (a x b) . c
-     */
+    // (a x b) . c
     private static float triple(float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz) {
         return (ay * bz - az * by) * cx + (az * bx - ax * bz) * cy + (ax * by - ay * bx) * cz;
     }
 
-    /**
-     * A side's cross-ribbon texture coordinate when the side only reaches {@code side} of the way: cut about the middle.
-     */
+    // A side's cross-ribbon texture coordinate when the side only reaches side of the way: cut about the middle.
     public static float cut(float v, float mid, float side) {
         return mid + (v - mid) * side;
     }

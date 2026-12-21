@@ -14,7 +14,7 @@ import java.util.function.UnaryOperator;
 public final class FxDataFixer {
     // The newest format version. Version 4 only adds the optional timeline, and the version 5 change
     // (modelLocation became a model source) is read directly by ModelSourceParser, so neither needs a fix in this class.
-    // Versions 6 to 10 are the behaviour stamps of LegacyStamps: an effect saved by an older Photon gets the old mode of
+    // Versions 6 to 10 are the behavior stamps of LegacyStamps: an effect saved by an older Photon gets the old mode of
     // every module whose default changed, an effect saved by 2.2.12 keeps the new defaults
     public static final int CURRENT_VERSION = 10;
 

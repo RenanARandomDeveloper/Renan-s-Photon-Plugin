@@ -7,16 +7,13 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.NoninvertibleTransformException;
 import java.util.Arrays;
 
-// Software triangle rasterizer. Reproduces, bit for bit, what Java2D (JDK 21) produced for g2.clip(triangle);
-// g2.drawImage(texture, transform, null) on a TYPE_INT_RGB surface, so frames come out identical to those
-// drawn through Graphics2D, without Java2D's per-call cost:
+// Software triangle rasterizer, bit for bit identical to Java2D (JDK 21) drawing g2.clip(triangle);
+// g2.drawImage(texture, transform, null) on TYPE_INT_RGB, but without its per-call cost:
 // - Clip: the triangle's pixel spans (ShapeSpanIterator, non-zero winding, adjusted path);
 // - tile: the DrawImage dispatch (simple copy, scaled copy or general transform);
-// - Job: the TransformHelper sampler (32.32 fixed point, nearest or bilinear) and the blend, either Java2D's
-//   SrcOver or a GL-style Plan.
-//
-// Texels are tinted (TintCache.Tint) and premultiplied during sampling, like the IntArgbPre loads of Java2D on a tinted
-// copy of the texture, which thus never needs to be built.
+// - Job: the TransformHelper sampler (32.32 fixed point, nearest or bilinear) and the blend (SrcOver or a GL-style
+// Plan).
+// Texels are tinted (TintCache.Tint) and premultiplied while sampling, so no tinted copy of the texture is needed.
 final class TriRaster {
     private static final long HALF = 1L << 31;
     private static final double TWO32 = 4294967296.0;
@@ -30,14 +27,9 @@ final class TriRaster {
         return (a * b * 0x010101 + 0x800000) >>> 24;
     }
 
+    // Branch-free: MUL8(0, c) = 0 and MUL8(255, c) = c, so alpha 0 gives 0 and alpha 255 gives the texel itself.
     static int premultiply(int argb) {
         int a = argb >>> 24;
-        if (a == 0) {
-            return 0;
-        }
-        if (a == 255) {
-            return argb;
-        }
         return (a << 24) | (mul8(a, (argb >> 16) & 255) << 16) | (mul8(a, (argb >> 8) & 255) << 8) | mul8(a, argb & 255);
     }
 
@@ -166,6 +158,7 @@ final class TriRaster {
     static final class Plan {
         private static final float[] UNIT = new float[256];
         private static final boolean ROUND_TRIP_EXACT;
+        private static final int FLOAT = 0, ADD_ALPHA = 1, ADD_ONE = 2, OVER_PREMULTIPLIED = 3;
 
         static {
             boolean exact = true;
@@ -178,7 +171,7 @@ final class TriRaster {
             ROUND_TRIP_EXACT = exact;
         }
 
-        // The source colours always arrive premultiplied, also when the placement is a plain copy (a plan of the
+        // The source colors always arrive premultiplied, also when the placement is a plain copy (a plan of the
         // portal masks, whose coverage is the premultiplied alpha)
         final boolean premultiplied;
         private final boolean enabled;
@@ -189,6 +182,11 @@ final class TriRaster {
         private final BlendMode.Factor dstColor;
         private final float[] fsc;
         private final float[] fdc;
+        // The blends Photon's materials use almost exclusively (additive, premultiplied additive, premultiplied over)
+        // have one product at most, so the float pipeline of row() equals plain integer arithmetic on the 8-bit
+        // channels: d + MUL8(s, a), d + s, s + MUL8(255 - a, d), each capped at 255. PlanIntegerKernelsTest checks all
+        // 256 x 256 x 256 (source, alpha, destination) triples of each against the float pipeline.
+        private final int integerKernel;
 
         Plan(BlendMode m) {
             this(m, false);
@@ -204,6 +202,11 @@ final class TriRaster {
             fsc = tabled ? table(srcColor) : null;
             fdc = tabled ? table(dstColor) : null;
             skipClear = tabled && ROUND_TRIP_EXACT && func == BlendMode.Equation.ADD && fsc[0] == 0f && fdc[0] == 1f;
+            integerKernel = !(tabled && ROUND_TRIP_EXACT && func == BlendMode.Equation.ADD) ? FLOAT
+                    : dstColor == BlendMode.Factor.ONE && srcColor == BlendMode.Factor.SRC_ALPHA ? ADD_ALPHA
+                    : dstColor == BlendMode.Factor.ONE && srcColor == BlendMode.Factor.ONE ? ADD_ONE
+                    : dstColor == BlendMode.Factor.ONE_MINUS_SRC_ALPHA && srcColor == BlendMode.Factor.ONE
+                    ? OVER_PREMULTIPLIED : FLOAT;
         }
 
         // The destination is opaque (alpha 1): destination alpha factors depend only on the source alpha.
@@ -257,6 +260,53 @@ final class TriRaster {
             };
         }
 
+        // The integer form of the three blends above, on pixels whose destination high byte is preserved.
+        private void integerRow(int[] src, int si, int[] px, int di, int n) {
+            switch (integerKernel) {
+                case ADD_ALPHA -> {
+                    for (int i = 0; i < n; i++) {
+                        int s = src[si + i];
+                        int a = s >>> 24;
+                        if (a == 0) {
+                            continue;
+                        }
+                        int d = px[di + i];
+                        int r = Math.min(255, ((d >> 16) & 255) + mul8((s >> 16) & 255, a));
+                        int g = Math.min(255, ((d >> 8) & 255) + mul8((s >> 8) & 255, a));
+                        int b = Math.min(255, (d & 255) + mul8(s & 255, a));
+                        px[di + i] = (d & 0xFF000000) | (r << 16) | (g << 8) | b;
+                    }
+                }
+                case ADD_ONE -> {
+                    for (int i = 0; i < n; i++) {
+                        int s = src[si + i];
+                        if ((s & 0xFFFFFF) == 0) {
+                            continue;
+                        }
+                        int d = px[di + i];
+                        int r = Math.min(255, ((d >> 16) & 255) + ((s >> 16) & 255));
+                        int g = Math.min(255, ((d >> 8) & 255) + ((s >> 8) & 255));
+                        int b = Math.min(255, (d & 255) + (s & 255));
+                        px[di + i] = (d & 0xFF000000) | (r << 16) | (g << 8) | b;
+                    }
+                }
+                default -> {
+                    for (int i = 0; i < n; i++) {
+                        int s = src[si + i];
+                        if (s == 0) {
+                            continue;
+                        }
+                        int d = px[di + i];
+                        int ia = 255 - (s >>> 24);
+                        int r = Math.min(255, ((s >> 16) & 255) + mul8(ia, (d >> 16) & 255));
+                        int g = Math.min(255, ((s >> 8) & 255) + mul8(ia, (d >> 8) & 255));
+                        int b = Math.min(255, (s & 255) + mul8(ia, d & 255));
+                        px[di + i] = (d & 0xFF000000) | (r << 16) | (g << 8) | b;
+                    }
+                }
+            }
+        }
+
         // Blends n source pixels into px[di..]; the destination's high byte is preserved.
         void row(int[] src, int si, int[] px, int di, int n) {
             if (!enabled) {
@@ -266,6 +316,8 @@ final class TriRaster {
                             | to255(UNIT[s & 255]);
                     px[di + i] = (px[di + i] & 0xFF000000) | packed;
                 }
+            } else if (integerKernel != FLOAT) {
+                integerRow(src, si, px, di, n);
             } else if (tabled) {
                 for (int i = 0; i < n; i++) {
                     int s = src[si + i];

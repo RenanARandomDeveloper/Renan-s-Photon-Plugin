@@ -68,7 +68,7 @@ public sealed interface NumberFunction {
         }
     }
 
-    // A colour picked at a random position along one gradient (Photon's gradient_random_color)
+    // A color picked at a random position along one gradient (Photon's gradient_random_color)
     record GradientRandomColor(Gradient gradient) implements NumberFunction {
         private static float position(DoubleSupplier lerp) {
             return (float) Math.max(0.0, Math.min(1.0, lerp.getAsDouble()));

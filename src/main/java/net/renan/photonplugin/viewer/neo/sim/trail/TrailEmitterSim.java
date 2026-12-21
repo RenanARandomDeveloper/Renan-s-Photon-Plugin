@@ -191,9 +191,7 @@ public final class TrailEmitterSim {
         this.windowModeSupplier = supplier;
     }
 
-    /**
-     * An upper bound of the lifetime over the trail's life: the window's samples are kept this long.
-     */
+    // An upper bound of the lifetime over the trail's life: the window's samples are kept this long.
     public void setMaxRetentionSupplier(Supplier<Float> supplier) {
         this.maxRetentionSupplier = supplier;
     }
@@ -206,15 +204,13 @@ public final class TrailEmitterSim {
         this.simHead = simHead;
     }
 
-    /**
-     * Makes this a ribbon strip: before each frame preparer fills in the points through {@link #setRibbonPoints}.
-     */
+    // Makes this a ribbon strip: before each frame preparer fills in the points through setRibbonPoints.
     public void setRibbonPreparer(Consumer<Float> preparer) {
         this.ribbonPreparer = preparer;
         this.delay = 0;
     }
 
-    // The strip's points, oldest first: width and colour over the trail are applied here
+    // The strip's points, oldest first: width and color over the trail are applied here
     public void setRibbonPoints(List<RibbonPoint> points) {
         rawTails.clear();
         int total = points.size();
@@ -406,7 +402,7 @@ public final class TrailEmitterSim {
     }
 
     // The window as drawn at this fraction of the tick: the clock and the window length lerp between the start and the
-    // end of the tick, the live head ends the path, and the width / colour over the trail are applied to the result.
+    // end of the tick, the live head ends the path, and the width / color over the trail are applied to the result.
     private List<Tail> projectWindowFrame(float partial) {
         List<Tail> points = new ArrayList<>();
         if (tickWindow < 0) {
@@ -672,7 +668,7 @@ public final class TrailEmitterSim {
         return out;
     }
 
-    // The run between two sections, split in a few colour steps; each step is a flat quad of its own.
+    // The run between two sections, split in a few color steps; each step is a flat quad of its own.
     private void addSegments(List<Segment> out, Section a, Section b, float plusA, float minusA, float plusB,
                              float minusB, boolean crop) {
         if (a.side().length() < 1e-5f || b.side().length() < 1e-5f) {
@@ -707,7 +703,7 @@ public final class TrailEmitterSim {
     }
 
     // A per-vertex trail's points for the frame: the stored path, cut to Max Length with the live head ending it (the
-    // renderer then pushes that head itself). The head keeps the colour of the oldest point as it was before the fade.
+    // renderer then pushes that head itself). The head keeps the color of the oldest point as it was before the fade.
     private List<Tail> projectPerVertexFrame(float partial) {
         Vec3 headPos = headPosition.at(partial);
         List<Tail> list;
@@ -750,7 +746,7 @@ public final class TrailEmitterSim {
                           int colorB, UvRect uv, RenderItem.RibbonCut cut) {
     }
 
-    // One cross-section of the ribbon: its centre, the (not normalized) side it extends along, and what it is drawn with
+    // One cross-section of the ribbon: its center, the (not normalized) side it extends along, and what it is drawn with
     private record Section(Vec3 position, Vec3 side, float width, int color, float u, float v0, float v1) {
     }
 
